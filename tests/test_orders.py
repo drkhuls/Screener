@@ -15,9 +15,13 @@ from orders import (  # noqa: E402
     bracket_order,
     build_quick,
     equity_order,
+    favor_r_multiple,
+    managed_market_exit,
+    managed_stop_order,
     normalize_ticket,
     quick_shares,
     read_account,
+    scale_out_shares,
     tif_choices,
 )
 
@@ -118,8 +122,10 @@ def test_review_does_not_place_and_send_is_the_only_schwab_call(monkeypatch):
     monkeypatch.setattr("orders.OrderBook._place", place)
     with TestClient(backend.app) as client:
         html = client.get("/").text
-        assert html.index('id="order-entry"') < html.index('id="quick-order"') < html.index('id="open-orders"')
+        assert html.index('id="order-entry"') < html.index('id="quick-order"') < html.index('id="managed-trades"') < html.index('id="open-orders"')
         assert ">Quick order<" in html and 'id="quick-send"' in html
+        assert 'id="quick-auto-be"' in html and "Auto B/E" in html
+        assert 'id="chart-full-btn"' in html and "Full screen" in html
         ticket = html[html.index('id="quick-ticket"'):html.index('id="quick-type-market"')]
         assert 'id="quick-side"' in ticket and 'id="quick-symbol"' in ticket and 'id="quick-send"' in ticket
         assert 'data-risk="0.25" aria-pressed="true"' in html
@@ -128,6 +134,7 @@ def test_review_does_not_place_and_send_is_the_only_schwab_call(monkeypatch):
         assert html.index('id="tab-scans"') < html.index('id="chart"') < html.index('id="order-entry"')
         assert 'id="order-send"' in html and 'id="order-cancel"' in html
         assert 'id="open-orders"' in html and 'id="chart-exit"' in html and "chart-btn" in html
+        assert "chartSwipeActive" in html and "chart-full" in html
         assert "EXTO" not in html and "GTC EXT" not in html and '["ext"' not in html
         preview = client.post("/api/orders/preview", json={"symbol": "NVDA", "shares": 100})
         assert preview.status_code == 200
@@ -447,3 +454,165 @@ def test_email_logs_when_smtp_is_unset_and_sms_is_a_placeholder(caplog, monkeypa
         dispatch_order_alert("submit", "Buy 1 TEST at market")
     assert "SMTP unset" in caplog.text
     assert "SMS placeholder" in caplog.text
+
+
+def test_auto_be_math_and_scale_out_rounds_up():
+    assert scale_out_shares(1) == 1
+    assert scale_out_shares(2) == 1
+    assert scale_out_shares(3) == 1
+    assert scale_out_shares(4) == 2
+    assert scale_out_shares(9) == 3
+    assert favor_r_multiple(110.1, 100, 89.9, "buy") == pytest.approx(1.0)
+    assert favor_r_multiple(130.3, 100, 89.9, "buy") == pytest.approx(3.0)
+    assert favor_r_multiple(89.9, 100, 110.1, "sell") == pytest.approx(1.0)
+    auto = build_quick(
+        {"symbol": "NVDA", "side": "buy", "risk_percent": "1", "auto_be_profit": True},
+        QUICK_QUOTE,
+        10000,
+    )
+    assert auto.auto_be_profit is True and auto.public()["r"] == pytest.approx(10.1)
+    stop = managed_stop_order("NVDA", "buy", 6, 100).build()
+    assert stop["orderType"] == "STOP" and stop["stopPrice"] == "100.00"
+    assert stop["orderLegCollection"][0]["quantity"] == 6
+    assert stop["duration"] == "GOOD_TILL_CANCEL"
+    exit_order = managed_market_exit("NVDA", "buy", 3).build()
+    assert exit_order["orderType"] == "MARKET"
+    assert exit_order["orderLegCollection"][0]["instruction"] == "SELL"
+    assert exit_order["orderLegCollection"][0]["quantity"] == 3
+
+
+def test_auto_be_watcher_moves_stop_then_scales_with_mocks(tmp_path):
+    placed = []
+    next_id = {"value": 500}
+    orders = {}
+    quotes = {"lastPrice": "100", "lowPrice": "90", "highPrice": "110"}
+
+    class Client:
+        def get_order(self, order_id, account_hash):
+            assert account_hash == "HASH"
+            return _schwab_response(200, orders[int(order_id)])
+
+        def cancel_order(self, order_id, account_hash):
+            orders[int(order_id)] = {"orderId": int(order_id), "status": "CANCELED", "orderType": "STOP"}
+            return _schwab_response(200, {})
+
+    def place(account_hash, order):
+        built = order.build()
+        order_id = next_id["value"]
+        next_id["value"] += 1
+        placed.append((account_hash, built))
+        if built.get("orderStrategyType") == "TRIGGER":
+            child_id = next_id["value"]
+            next_id["value"] += 1
+            child = built["childOrderStrategies"][0]
+            orders[order_id] = {
+                "orderId": order_id,
+                "status": "WORKING",
+                "orderType": built["orderType"],
+                "childOrderStrategies": [{
+                    "orderId": child_id,
+                    "status": "WORKING",
+                    "orderType": child["orderType"],
+                    "stopPrice": child.get("stopPrice"),
+                }],
+            }
+            orders[child_id] = {
+                "orderId": child_id,
+                "status": "WORKING",
+                "orderType": child["orderType"],
+                "stopPrice": child.get("stopPrice"),
+            }
+        else:
+            orders[order_id] = {
+                "orderId": order_id,
+                "status": "WORKING",
+                "orderType": built["orderType"],
+                "stopPrice": built.get("stopPrice"),
+                "orderLegCollection": built.get("orderLegCollection"),
+            }
+
+        class Response:
+            status_code = 201
+            headers = {"Location": f"https://api.schwabapi.com/trader/v1/accounts/HASH/orders/{order_id}"}
+
+        return Response()
+
+    book = OrderBook(
+        mode=lambda: "schwab",
+        quote=lambda _symbol: quotes,
+        account=lambda: ("HASH", "1"),
+        place=place,
+        equity=lambda: 10000,
+        client=lambda: Client(),
+        managed_path=tmp_path / "managed_trades.json",
+    )
+    preview = book.quick_send({"symbol": "NVDA", "side": "buy", "risk_percent": "1", "auto_be_profit": True})
+    assert preview["placed"] is False
+    assert "Auto B/E & Profit on" in preview["summary"]
+    assert preview["plan"]["auto_be_profit"] is True
+    assert placed == []
+    sent = book.send(preview["preview_id"])
+    assert sent["placed"] is True and sent["order_id"] == 500
+    assert book.list_managed()["trades"][0]["status"] == "pending_fill"
+    assert placed[0][1]["orderStrategyType"] == "TRIGGER"
+    orders[500]["status"] = "FILLED"
+    book.poll_managed()
+    assert book.list_managed()["trades"][0]["status"] == "watching"
+    assert book.list_managed()["trades"][0]["stop_order_id"] == 501
+
+    quotes["lastPrice"] = "110.10"
+    book.poll_managed()
+    trade = book.list_managed()["trades"][0]
+    assert trade["status"] == "be_moved" and trade["be_done"] is True
+    assert orders[501]["status"] == "CANCELED"
+    be_stop = placed[1][1]
+    assert be_stop["orderType"] == "STOP" and be_stop["stopPrice"] == "100.00"
+    assert be_stop["orderLegCollection"][0]["quantity"] == 9
+
+    quotes["lastPrice"] = "130.30"
+    book.poll_managed()
+    trade = book.list_managed()["trades"][0]
+    assert trade["status"] == "scaled_out" and trade["scale_done"] is True
+    assert trade["remaining_shares"] == 6
+    scale = placed[2][1]
+    assert scale["orderType"] == "MARKET" and scale["orderLegCollection"][0]["quantity"] == 3
+    resized = placed[3][1]
+    assert resized["orderType"] == "STOP" and resized["stopPrice"] == "100.00"
+    assert resized["orderLegCollection"][0]["quantity"] == 6
+    assert any("+1R" in line for line in trade["log"])
+    assert any("+3R" in line for line in trade["log"])
+
+    canceled = book.cancel_managed(trade["id"])
+    assert canceled["canceled"] is True
+    assert book.list_managed()["trades"][0]["status"] == "cancelled"
+    restored = OrderBook(
+        mode=lambda: "schwab",
+        quote=lambda _symbol: quotes,
+        account=lambda: ("HASH", "1"),
+        place=place,
+        equity=lambda: 10000,
+        client=lambda: Client(),
+        managed_path=tmp_path / "managed_trades.json",
+    )
+    assert restored.list_managed()["trades"][0]["status"] == "cancelled"
+
+
+def test_demo_auto_be_confirm_does_not_call_schwab(tmp_path):
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("demo must not call Schwab")
+
+    book = OrderBook(
+        mode=lambda: "demo",
+        quote=lambda _symbol: QUICK_QUOTE,
+        account=forbidden,
+        place=forbidden,
+        client=forbidden,
+        equity=forbidden,
+        managed_path=tmp_path / "managed_trades.json",
+    )
+    preview = book.quick_send({"symbol": "NVDA", "side": "buy", "risk_percent": "1", "auto_be_profit": True})
+    assert "Auto B/E & Profit on" in preview["summary"]
+    assert preview["plan"]["auto_be_profit"] is True
+    confirmed = book.send(preview["preview_id"])
+    assert confirmed["placed"] is False
+    assert book.list_managed()["trades"] == []

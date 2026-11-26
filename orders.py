@@ -8,13 +8,18 @@ EXTO, and GTC EXTO are not offered and are never posted.
 
 from __future__ import annotations
 
+import json
 import logging
+import math
+import os
 import re
 import secrets
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_FLOOR, ROUND_HALF_UP
+from pathlib import Path
 from typing import Any, Callable
 
 from alerts import dispatch_order_alert
@@ -24,6 +29,18 @@ log = logging.getLogger("screener.orders")
 
 PREVIEW_TTL = 15 * 60
 SYMBOL = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
+HERE = Path(__file__).resolve().parent
+MANAGED_PATH = Path(os.environ.get("SCREENER_MANAGED", HERE / "managed_trades.json"))
+MANAGED_ACTIVE = {"pending_fill", "watching", "be_moved", "scaled_out"}
+STATUS_LABEL = {
+    "pending_fill": "Waiting for fill",
+    "watching": "Watching",
+    "be_moved": "B/E moved",
+    "scaled_out": "3R partial done",
+    "done": "Done",
+    "cancelled": "Cancelled",
+    "error": "Error",
+}
 
 # duration, session, label shown on the details page
 TIF = {
@@ -174,6 +191,7 @@ class QuickOrder:
     duration: str
     session: str
     risk: float
+    auto_be_profit: bool = False
     account_hash: str = ""
     account_number: str = ""
 
@@ -190,6 +208,8 @@ class QuickOrder:
             "duration": self.duration,
             "session": self.session,
             "risk": self.risk,
+            "auto_be_profit": self.auto_be_profit,
+            "r": round(abs(self.entry - self.stop), 4),
         }
 
 
@@ -321,6 +341,13 @@ def quick_shares(risk: Decimal, entry: Decimal, stop: Decimal) -> int:
     return shares
 
 
+def _auto_be_flag(raw: dict[str, Any] | None) -> bool:
+    value = (raw or {}).get("auto_be_profit")
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
+
+
 def build_quick(raw: dict[str, Any], quote: dict[str, Any], equity: Any) -> QuickOrder:
     """Size a bracket. Does not look up an account and does not place an order."""
     inputs = _quick_inputs(raw, quote)
@@ -338,24 +365,53 @@ def build_quick(raw: dict[str, Any], quote: dict[str, Any], equity: Any) -> Quic
         duration=inputs["duration"],
         session="NORMAL",
         risk=float(risk),
+        auto_be_profit=_auto_be_flag(raw),
     )
+
+
+def risk_per_share(entry: float, stop: float) -> float:
+    """1R in dollars per share: abs(entry - stop)."""
+    return abs(float(entry) - float(stop))
+
+
+def scale_out_shares(shares: int) -> int:
+    """Sell ceil(33% of shares). At least 1 when shares >= 1."""
+    total = int(shares)
+    if total < 1:
+        return 0
+    return max(1, math.ceil(total * 0.33))
+
+
+def favor_r_multiple(last: float, entry: float, stop: float, side: str) -> float:
+    """How many R the quote has moved in the trade's favor. Negative means against."""
+    one_r = risk_per_share(entry, stop)
+    if one_r <= 0:
+        return 0.0
+    if side == "buy":
+        return (float(last) - float(entry)) / one_r
+    return (float(entry) - float(last)) / one_r
 
 
 def quick_summary(plan: QuickOrder) -> str:
     side = "Buy" if plan.side == "buy" else "Sell"
     kind = "market" if plan.order_type == "market" else f"limit ${plan.entry:.2f}"
     tif = "Day" if plan.duration == "DAY" else "GTC"
-    return f"{side} {plan.shares} {plan.symbol} {kind}, stop ${plan.stop:.2f}, {tif}."
+    text = f"{side} {plan.shares} {plan.symbol} {kind}, stop ${plan.stop:.2f}, {tif}."
+    if plan.auto_be_profit:
+        text += " Auto B/E & Profit on."
+    return text
 
 
-def quick_confirm(plan: QuickOrder | None, inputs: dict[str, Any]) -> str:
+def quick_confirm(plan: QuickOrder | None, inputs: dict[str, Any], *, auto_be_profit: bool = False) -> str:
     """Details for the confirm screen. Shares and stop are the numbers just calculated."""
+    auto = bool(plan.auto_be_profit) if plan is not None else bool(auto_be_profit)
     if plan is not None:
         return quick_summary(plan) + " Send this order?"
     side = "Buy" if inputs["side"] == "buy" else "Sell"
     kind = "market" if inputs["order_type"] == "market" else f"limit ${float(inputs['entry']):.2f}"
     tif = "Day" if inputs["duration"] == "DAY" else "GTC"
-    return f"{side} {inputs['symbol']} {kind}, stop ${float(inputs['stop']):.2f}, {tif}. Send this order?"
+    extra = " Auto B/E & Profit on." if auto else ""
+    return f"{side} {inputs['symbol']} {kind}, stop ${float(inputs['stop']):.2f}, {tif}.{extra} Send this order?"
 
 
 def bracket_order(plan: QuickOrder):
@@ -385,6 +441,60 @@ def bracket_order(plan: QuickOrder):
     parent = leg(parent_side, parent_type, price=plan.entry if plan.order_type == "limit" else None)
     child = leg(child_side, OrderType.STOP, stop=plan.stop)
     return first_triggers_second(parent, child)
+
+
+def managed_stop_order(symbol: str, side: str, shares: int, stop: float):
+    """Replacement stop for Auto B/E. GTC so it survives the session while the watcher runs."""
+    from schwab.orders.common import Duration, EquityInstruction, OrderStrategyType, OrderType, Session
+    from schwab.orders.generic import OrderBuilder
+
+    instruction = EquityInstruction.SELL if side == "buy" else EquityInstruction.BUY
+    builder = OrderBuilder()
+    builder.set_session(Session.NORMAL)
+    builder.set_duration(Duration.GOOD_TILL_CANCEL)
+    builder.set_order_type(OrderType.STOP)
+    builder.set_order_strategy_type(OrderStrategyType.SINGLE)
+    builder.set_stop_price(f"{float(stop):.2f}")
+    builder.add_equity_leg(instruction, symbol, int(shares))
+    return builder
+
+
+def managed_market_exit(symbol: str, side: str, shares: int):
+    """Partial profit take at +3R."""
+    from schwab.orders.common import Duration, EquityInstruction, OrderStrategyType, OrderType, Session
+    from schwab.orders.generic import OrderBuilder
+
+    instruction = EquityInstruction.SELL if side == "buy" else EquityInstruction.BUY
+    builder = OrderBuilder()
+    builder.set_session(Session.NORMAL)
+    builder.set_duration(Duration.DAY)
+    builder.set_order_type(OrderType.MARKET)
+    builder.set_order_strategy_type(OrderStrategyType.SINGLE)
+    builder.add_equity_leg(instruction, symbol, int(shares))
+    return builder
+
+
+def _child_stop_id(order: dict[str, Any]) -> int | None:
+    """Stop child id nested under a TRIGGER bracket."""
+    children = order.get("childOrderStrategies") if isinstance(order, dict) else None
+    if not isinstance(children, list):
+        return None
+    for child in children:
+        if not isinstance(child, dict):
+            continue
+        if str(child.get("orderType") or "").upper() == "STOP":
+            try:
+                return int(child.get("orderId"))
+            except (TypeError, ValueError):
+                continue
+        nested = _child_stop_id(child)
+        if nested is not None:
+            return nested
+    return None
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
 def equity_order(ticket: OrderTicket):
@@ -517,6 +627,7 @@ class OrderBook:
         place: Callable[[str, Any], Any],
         client: Callable[[], Any] | None = None,
         equity: Callable[[], Any] | None = None,
+        managed_path: Path | None = None,
     ):
         self.mode = mode
         self.quote = quote
@@ -524,10 +635,12 @@ class OrderBook:
         self.place = place
         self.client = client or (lambda: None)
         self.equity = equity or (lambda: (_ for _ in ()).throw(OrderError("Account equity is missing")))
+        self.managed_path = Path(managed_path) if managed_path is not None else MANAGED_PATH
         self.lock = threading.Lock()
         self.previews: dict[str, dict[str, Any]] = {}
         self.pending: list[dict[str, str]] = []
         self.watched: list[dict[str, Any]] = []
+        self.managed: list[dict[str, Any]] = self._load_managed()
 
     @classmethod
     def for_screener(cls, screener: Any) -> "OrderBook":
@@ -630,29 +743,39 @@ class OrderBook:
         symbol = _ticker((raw or {}).get("symbol"))
         quote = self.quote(symbol)
         inputs = _quick_inputs(raw, quote)
+        auto = _auto_be_flag(raw)
         if self.mode() == "demo":
             plan = None
         else:
             plan = build_quick(raw, quote, self.equity())
-        summary = quick_confirm(plan, inputs)
+        summary = quick_confirm(plan, inputs, auto_be_profit=auto)
         preview_id = secrets.token_hex(8)
         with self.lock:
-            self.previews[preview_id] = {"quick": True, "plan": plan, "summary": summary, "at": time.monotonic()}
+            self.previews[preview_id] = {
+                "quick": True,
+                "plan": plan,
+                "summary": summary,
+                "auto_be_profit": auto if plan is None else bool(plan.auto_be_profit),
+                "at": time.monotonic(),
+            }
+        plan_public = plan.public() if plan is not None else {
+            "side": inputs["side"],
+            "order_type": inputs["order_type"],
+            "symbol": symbol,
+            "stop": float(inputs["stop"]),
+            "entry": float(inputs["entry"]),
+            "shares": None,
+            "duration": inputs["duration"],
+            "session": "NORMAL",
+            "auto_be_profit": auto,
+            "r": round(abs(float(inputs["entry"]) - float(inputs["stop"])), 4),
+        }
         return {
             "preview_id": preview_id,
             "placed": False,
             "mode": "demo" if plan is None else "schwab",
             "summary": summary,
-            "plan": plan.public() if plan is not None else {
-                "side": inputs["side"],
-                "order_type": inputs["order_type"],
-                "symbol": symbol,
-                "stop": float(inputs["stop"]),
-                "entry": float(inputs["entry"]),
-                "shares": None,
-                "duration": inputs["duration"],
-                "session": "NORMAL",
-            },
+            "plan": plan_public,
         }
 
     def _send_quick(self, preview_id: str, item: dict[str, Any]) -> dict[str, Any]:
@@ -699,6 +822,8 @@ class OrderBook:
                     "fill_message": f"Filled: {side} {plan.shares} {plan.symbol}.",
                     "reject_message": f"Schwab rejected the {plan.symbol} order.",
                 })
+            if plan.auto_be_profit:
+                self._register_managed(plan, order_id)
         message = "Order sent. " + quick_summary(plan)
         if order_id is None:
             message += " Schwab did not return an order id."
@@ -794,6 +919,7 @@ class OrderBook:
             try:
                 if self.mode() == "schwab":
                     self.poll_orders()
+                    self.poll_managed()
             except Exception as exc:
                 log.warning("Order status: %s", exc)
             stop.wait(5)
@@ -827,6 +953,266 @@ class OrderBook:
                 self.notify("submit", item["fill_message"], enqueue=True)
             else:
                 self.notify("error", item["reject_message"], enqueue=True)
+
+    def list_managed(self) -> dict[str, Any]:
+        with self.lock:
+            trades = [dict(item) for item in self.managed]
+        return {"trades": trades, "mode": self.mode()}
+
+    def cancel_managed(self, trade_id: str) -> dict[str, Any]:
+        """Stop Auto B/E for one position. Leaves working Schwab stop orders alone."""
+        with self.lock:
+            trade = next((item for item in self.managed if item.get("id") == str(trade_id)), None)
+            if trade is None:
+                raise OrderError("Auto B/E watcher not found")
+            if trade.get("status") in {"done", "cancelled"}:
+                return {"canceled": True, "id": trade["id"], "trade": dict(trade)}
+            self._managed_log(trade, "Auto B/E turned off by user.")
+            trade["status"] = "cancelled"
+            trade["updated_at"] = _utc_now()
+            self._save_managed_locked()
+            snapshot = dict(trade)
+        self.notify("submit", f"Auto B/E off for {snapshot['symbol']}.", enqueue=True)
+        return {"canceled": True, "id": snapshot["id"], "trade": snapshot}
+
+    def poll_managed(self) -> None:
+        """Advance Auto B/E watchers. Safe to call with mock clients in tests."""
+        if self.mode() != "schwab":
+            return
+        client = self.client()
+        if client is None:
+            return
+        with self.lock:
+            active = [item for item in self.managed if item.get("status") in MANAGED_ACTIVE]
+        for trade in active:
+            try:
+                self._tick_managed(trade, client)
+            except Exception as exc:
+                log.warning("Auto B/E %s: %s", trade.get("id"), exc)
+                with self.lock:
+                    live = self._managed_by_id(trade["id"])
+                    if live is None or live.get("status") not in MANAGED_ACTIVE:
+                        continue
+                    self._managed_log(live, f"Error: {exc}")
+                    live["status"] = "error"
+                    live["updated_at"] = _utc_now()
+                    self._save_managed_locked()
+                self.notify("error", f"Auto B/E error on {trade.get('symbol')}: {exc}", enqueue=True)
+
+    def _tick_managed(self, trade: dict[str, Any], client: Any) -> None:
+        with self.lock:
+            live = self._managed_by_id(trade["id"])
+            if live is None or live.get("status") not in MANAGED_ACTIVE:
+                return
+            status = live["status"]
+            snapshot = dict(live)
+        if status == "pending_fill":
+            self._managed_await_fill(snapshot, client)
+            return
+        quote = self.quote(snapshot["symbol"])
+        last = _quote_price(quote, "lastPrice")
+        if last is None:
+            return
+        multiple = favor_r_multiple(float(last), snapshot["entry"], snapshot["stop"], snapshot["side"])
+        if not snapshot.get("be_done") and multiple >= 1.0:
+            self._managed_move_be(snapshot, client, float(last))
+            with self.lock:
+                live = self._managed_by_id(snapshot["id"])
+                snapshot = dict(live) if live else snapshot
+        if snapshot.get("be_done") and not snapshot.get("scale_done") and multiple >= 3.0:
+            self._managed_scale_out(snapshot, client, float(last))
+
+    def _managed_await_fill(self, trade: dict[str, Any], client: Any) -> None:
+        try:
+            response = client.get_order(int(trade["entry_order_id"]), trade["account_hash"])
+        except Exception as exc:
+            raise OrderError(f"entry status failed: {exc}") from exc
+        if getattr(response, "status_code", 200) >= 400:
+            return
+        try:
+            body = response.json()
+        except Exception as exc:
+            raise OrderError(f"entry status failed: {exc}") from exc
+        if not isinstance(body, dict):
+            return
+        event = order_event(body)
+        if event == "rejected":
+            with self.lock:
+                live = self._managed_by_id(trade["id"])
+                if live is None:
+                    return
+                self._managed_log(live, "Entry rejected; Auto B/E stopped.")
+                live["status"] = "error"
+                live["updated_at"] = _utc_now()
+                self._save_managed_locked()
+            return
+        if event != "filled":
+            return
+        stop_id = _child_stop_id(body)
+        with self.lock:
+            live = self._managed_by_id(trade["id"])
+            if live is None or live.get("status") != "pending_fill":
+                return
+            if stop_id is not None:
+                live["stop_order_id"] = stop_id
+            self._managed_log(live, "Entry filled; watching for +1R / +3R.")
+            live["status"] = "watching"
+            live["updated_at"] = _utc_now()
+            self._save_managed_locked()
+            symbol = live["symbol"]
+        self.notify("submit", f"Auto B/E watching {symbol}.", enqueue=True)
+
+    def _lookup_stop_id(self, trade: dict[str, Any], client: Any) -> int | None:
+        if trade.get("stop_order_id") is not None:
+            try:
+                return int(trade["stop_order_id"])
+            except (TypeError, ValueError):
+                pass
+        try:
+            response = client.get_order(int(trade["entry_order_id"]), trade["account_hash"])
+            body = response.json() if getattr(response, "status_code", 200) < 400 else {}
+        except Exception:
+            return None
+        return _child_stop_id(body if isinstance(body, dict) else {})
+
+    def _managed_move_be(self, trade: dict[str, Any], client: Any, last: float) -> None:
+        stop_id = self._lookup_stop_id(trade, client)
+        if stop_id is not None:
+            self._cancel_working(client, trade["account_hash"], int(stop_id))
+        order = managed_stop_order(trade["symbol"], trade["side"], int(trade["remaining_shares"]), float(trade["entry"]))
+        response = self.place(trade["account_hash"], order)
+        if getattr(response, "status_code", 0) >= 400:
+            _check(response, "Auto B/E stop")
+        new_id = _order_id(getattr(response, "headers", {}) or {})
+        with self.lock:
+            live = self._managed_by_id(trade["id"])
+            if live is None or live.get("be_done") or live.get("status") not in MANAGED_ACTIVE:
+                return
+            live["stop_order_id"] = new_id
+            live["be_done"] = True
+            live["status"] = "be_moved"
+            self._managed_log(
+                live,
+                f"+1R at ${last:.2f}: stop moved to breakeven ${float(live['entry']):.2f}.",
+            )
+            live["updated_at"] = _utc_now()
+            self._save_managed_locked()
+            message = live["log"][-1]
+            symbol = live["symbol"]
+        log.info("Auto B/E %s: %s", symbol, message)
+        self.notify("submit", f"{symbol}: {message}", enqueue=True)
+
+    def _managed_scale_out(self, trade: dict[str, Any], client: Any, last: float) -> None:
+        sell_qty = scale_out_shares(int(trade["shares"]))
+        remaining = max(0, int(trade["shares"]) - sell_qty)
+        # Keep stop at breakeven for the leftover (clearer than trailing).
+        stop_id = self._lookup_stop_id(trade, client)
+        if stop_id is not None:
+            self._cancel_working(client, trade["account_hash"], int(stop_id))
+        exit_order = managed_market_exit(trade["symbol"], trade["side"], sell_qty)
+        response = self.place(trade["account_hash"], exit_order)
+        if getattr(response, "status_code", 0) >= 400:
+            _check(response, "Auto B/E scale-out")
+        new_stop_id = None
+        if remaining > 0:
+            stop = managed_stop_order(trade["symbol"], trade["side"], remaining, float(trade["entry"]))
+            stop_response = self.place(trade["account_hash"], stop)
+            if getattr(stop_response, "status_code", 0) >= 400:
+                _check(stop_response, "Auto B/E resized stop")
+            new_stop_id = _order_id(getattr(stop_response, "headers", {}) or {})
+        with self.lock:
+            live = self._managed_by_id(trade["id"])
+            if live is None or live.get("scale_done") or live.get("status") not in MANAGED_ACTIVE:
+                return
+            live["remaining_shares"] = remaining
+            live["scale_done"] = True
+            live["stop_order_id"] = new_stop_id
+            live["status"] = "done" if remaining == 0 else "scaled_out"
+            self._managed_log(
+                live,
+                f"+3R at ${last:.2f}: sold {sell_qty}, stop covers {remaining} at breakeven.",
+            )
+            live["updated_at"] = _utc_now()
+            self._save_managed_locked()
+            message = live["log"][-1]
+            symbol = live["symbol"]
+        log.info("Auto B/E %s: %s", symbol, message)
+        self.notify("submit", f"{symbol}: {message}", enqueue=True)
+
+    def _cancel_working(self, client: Any, account_hash: str, order_id: int) -> None:
+        try:
+            current = client.get_order(int(order_id), account_hash)
+        except Exception as exc:
+            raise OrderError(f"stop status failed: {exc}") from exc
+        if getattr(current, "status_code", 200) >= 400:
+            _check(current, "Auto B/E stop status")
+        try:
+            body = current.json()
+        except Exception as exc:
+            raise OrderError(f"stop status failed: {exc}") from exc
+        status = body.get("status") if isinstance(body, dict) else ""
+        if status == "FILLED":
+            raise OrderError("Stop already filled")
+        if status not in OPEN_STATUSES:
+            return
+        try:
+            response = client.cancel_order(int(order_id), account_hash)
+        except Exception as exc:
+            raise OrderError(f"stop cancel failed: {exc}") from exc
+        if getattr(response, "status_code", 200) >= 400:
+            _check(response, "Auto B/E stop cancel")
+
+    def _register_managed(self, plan: QuickOrder, entry_order_id: int) -> None:
+        trade = {
+            "id": secrets.token_hex(8),
+            "symbol": plan.symbol,
+            "side": plan.side,
+            "entry": float(plan.entry),
+            "stop": float(plan.stop),
+            "r": risk_per_share(plan.entry, plan.stop),
+            "shares": int(plan.shares),
+            "remaining_shares": int(plan.shares),
+            "account_hash": plan.account_hash,
+            "entry_order_id": int(entry_order_id),
+            "stop_order_id": None,
+            "status": "pending_fill",
+            "be_done": False,
+            "scale_done": False,
+            "log": [f"Registered Auto B/E for {plan.shares} {plan.symbol}; waiting for fill."],
+            "created_at": _utc_now(),
+            "updated_at": _utc_now(),
+        }
+        with self.lock:
+            self.managed.append(trade)
+            self._save_managed_locked()
+        log.info("Auto B/E registered %s entry=%s", plan.symbol, entry_order_id)
+
+    def _managed_by_id(self, trade_id: str) -> dict[str, Any] | None:
+        return next((item for item in self.managed if item.get("id") == trade_id), None)
+
+    def _managed_log(self, trade: dict[str, Any], message: str) -> None:
+        trade.setdefault("log", []).append(message)
+        log.info("Auto B/E %s: %s", trade.get("symbol"), message)
+
+    def _load_managed(self) -> list[dict[str, Any]]:
+        try:
+            raw = json.loads(self.managed_path.read_text())
+        except FileNotFoundError:
+            return []
+        except Exception as exc:
+            log.warning("managed_trades.json: %s", exc)
+            return []
+        trades = raw.get("trades") if isinstance(raw, dict) else None
+        if not isinstance(trades, list):
+            return []
+        return [item for item in trades if isinstance(item, dict)]
+
+    def _save_managed_locked(self) -> None:
+        path = self.managed_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(json.dumps({"trades": self.managed}, indent=2) + "\n")
+        os.replace(temporary, path)
 
     def _restore(self, preview_id: str, item: dict[str, Any]) -> None:
         with self.lock:

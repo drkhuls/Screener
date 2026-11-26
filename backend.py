@@ -502,6 +502,11 @@ class QuickRequest(BaseModel):
     risk_dollars: Any = None
     stop: Any = None
     price: Any = None
+    auto_be_profit: bool = False
+
+
+class ManagedCancelRequest(BaseModel):
+    id: str = ""
 
 
 def _order_call(method, *args):
@@ -550,6 +555,18 @@ def open_orders() -> dict[str, Any]:
 def cancel_order(body: CancelRequest) -> dict[str, Any]:
     """Cancel one working order. A filled order is not canceled. Demo mode does not call Schwab."""
     return _order_call(screener.orders.cancel, body.order_id)
+
+
+@app.get("/api/orders/managed")
+def managed_orders() -> dict[str, Any]:
+    """Auto B/E & Profit watchers. No Schwab calls."""
+    return screener.orders.list_managed()
+
+
+@app.post("/api/orders/managed/cancel")
+def cancel_managed_order(body: ManagedCancelRequest) -> dict[str, Any]:
+    """Turn off one Auto B/E watcher. Leaves working stop orders on Schwab alone."""
+    return _order_call(screener.orders.cancel_managed, body.id)
 
 
 @app.get("/api/candles")
