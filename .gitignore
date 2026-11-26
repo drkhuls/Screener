@@ -4,5 +4,6 @@ __pycache__/
 .pytest_cache/
 token.json
 token-trade.json
+managed_trades.json
 .env
 .DS_Store

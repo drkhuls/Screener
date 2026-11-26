@@ -206,6 +206,16 @@
     button.scan { grid-template-columns: 1fr minmax(96px, 34%); min-height: 48px; }
   }
 
+  #chart-full-btn { display: none; }
+  #managed-trades { flex: 0 0 auto; }
+  #managed-trades h2 { margin: 0; padding: 8px 10px; font-size: 13px; border-bottom: 1px solid var(--line); background: #202020; }
+  #managed-trades .managed-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid #222; }
+  #managed-trades .managed-row:last-child { border-bottom: 0; }
+  #managed-trades .managed-status { color: #5fd3c3; font-weight: 600; }
+  #managed-trades .managed-log { color: var(--muted); font-size: 11px; width: 100%; }
+  .quick-check { display: flex; align-items: center; gap: 8px; padding: 0 8px 8px; color: var(--text); cursor: pointer; }
+  .quick-check input { width: 18px; height: 18px; accent-color: #5fd3c3; }
+
   /* Phone: 3 swipe tabs (Scans / Charts / Orders) */
   @media (max-width: 700px) {
     body { height: 100dvh; overflow: hidden; }
@@ -261,21 +271,53 @@
       width: 33.333333%;
       height: 100%;
       min-height: 0;
-      overflow: auto;
-      -webkit-overflow-scrolling: touch;
+      overflow: hidden;
       padding: 8px;
       gap: 8px;
+      touch-action: pan-y;
     }
     #tab-scans, #tab-orders, #tab-charts {
       grid-column: auto;
       grid-row: auto;
     }
-    #tab-scans .table-wrap { max-height: none; flex: 1; }
+    /* Scans: fixed chrome, table scrolls — avoids transform+overflow scroll lock on Android */
+    #tab-scans {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #tab-scans #scans {
+      flex: 0 1 auto;
+      max-height: 38%;
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-y;
+    }
+    #tab-scans #table-panel {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: hidden;
+    }
+    #tab-scans .table-wrap {
+      max-height: none;
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-y;
+    }
+    #tab-scans #add-ticker { flex: 0 0 auto; }
+    #tab-orders {
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-y;
+    }
     #tab-charts {
       overflow: hidden;
       padding: 0;
       display: flex;
       flex-direction: column;
+      touch-action: none;
     }
     #tab-charts .chart-box {
       flex: 1;
@@ -284,8 +326,9 @@
       border-right: 0;
       border-radius: 0;
     }
-    #chart { height: auto; min-height: 0; flex: 1; touch-action: none; }
-    #chart-exit { display: none !important; }
+    #chart { height: auto; min-height: 0; flex: 1; touch-action: pan-x pan-y; }
+    body.chart-full #chart { touch-action: none; }
+    #chart-full-btn { display: inline-block; }
     .chart-head { flex-wrap: wrap; }
   }
 </style>
@@ -345,6 +388,7 @@
             <div class="legend" id="legend"></div>
             <span id="ohlc"></span>
             <div class="chart-actions">
+              <button type="button" id="chart-full-btn">Full screen</button>
               <button type="button" id="chart-exit" hidden>Exit</button>
               <button type="button" id="bw" aria-pressed="false" title="Hollow up candles and filled down candles">B&amp;W</button>
               <button type="button" id="theme">Dark mode</button>
@@ -408,10 +452,18 @@
             <span class="quick-label">Custom stop</span>
             <input id="quick-stop" inputmode="decimal" placeholder="Custom stop" autocomplete="off" aria-label="Custom stop">
           </div>
+          <label class="quick-check" for="quick-auto-be">
+            <input type="checkbox" id="quick-auto-be">
+            <span>Quick order with Auto B/E &amp; Profit</span>
+          </label>
           <div class="order-row" id="quick-limit-row" hidden>
             <span class="quick-label">Limit</span>
             <input id="quick-limit" inputmode="decimal" placeholder="Limit" autocomplete="off" aria-label="Limit price">
           </div>
+        </section>
+        <section class="box" id="managed-trades">
+          <h2>Auto B/E &amp; Profit</h2>
+          <div id="managed-trades-body"><p class="order-hint">No active Auto B/E watchers.</p></div>
         </section>
         <section class="box" id="open-orders">
           <h2>Pending orders</h2>
@@ -834,6 +886,34 @@ function setMobileTab(index, { persist = true } = {}) {
   window.dispatchEvent(new Event("resize"));
 }
 
+function setChartInteractive(on) {
+  chart.applyOptions({ handleScroll: on, handleScale: on });
+}
+
+function saveChartView() {
+  try {
+    state.chartRange = chart.timeScale().getVisibleLogicalRange();
+  } catch (err) {
+    state.chartRange = null;
+  }
+}
+
+function restoreChartView() {
+  if (!state.chartRange) return;
+  try {
+    chart.timeScale().setVisibleLogicalRange(state.chartRange);
+  } catch (err) { /* range may be stale after a ticker change */ }
+}
+
+function enterChartFull() {
+  saveChartView();
+  document.body.classList.add("chart-full");
+  $("chart-exit").hidden = false;
+  setChartInteractive(false);
+  window.dispatchEvent(new Event("resize"));
+  restoreChartView();
+}
+
 function openChart(symbol) {
   state.selected = symbol;
   localStorage.setItem("screener.symbol", symbol);
@@ -841,18 +921,21 @@ function openChart(symbol) {
   if (isPhone()) {
     document.body.classList.remove("chart-full");
     $("chart-exit").hidden = true;
+    setChartInteractive(true);
     setMobileTab(1);
     loadChart(symbol);
     return;
   }
-  document.body.classList.add("chart-full");
-  $("chart-exit").hidden = false;
   loadChart(symbol);
+  enterChartFull();
 }
 
 function closeChart() {
   document.body.classList.remove("chart-full");
   $("chart-exit").hidden = true;
+  setChartInteractive(true);
+  window.dispatchEvent(new Event("resize"));
+  if (isPhone()) setMobileTab(1, { persist: false });
 }
 
 $("rows").addEventListener("click", (event) => {
@@ -900,7 +983,8 @@ $("mobile-tabs").addEventListener("click", (event) => {
 
   viewport.addEventListener("touchstart", (event) => {
     if (!isPhone() || event.touches.length !== 1) return;
-    if (event.target.closest("input, textarea, select, button, .menu-list, #order-page")) return;
+    if (document.body.classList.contains("chart-full")) return;
+    if (event.target.closest("input, textarea, select, button, .menu-list, #order-page, #chart")) return;
     const touch = event.touches[0];
     swipe = {
       x: touch.clientX,
@@ -919,8 +1003,9 @@ $("mobile-tabs").addEventListener("click", (event) => {
     const dx = touch.clientX - swipe.x;
     const dy = touch.clientY - swipe.y;
     if (!swipe.axis) {
-      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-      swipe.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      // Prefer horizontal when it clearly leads so Scans → Charts is not stolen by the table.
+      swipe.axis = Math.abs(dx) > Math.abs(dy) * 0.85 ? "x" : "y";
       if (swipe.axis === "x") track.classList.add("dragging");
     }
     if (swipe.axis === "x") {
@@ -948,8 +1033,8 @@ $("mobile-tabs").addEventListener("click", (event) => {
     if (start.axis === "x" || (start.dragged && Math.abs(dx) >= Math.abs(dy))) {
       const width = viewport.clientWidth || 1;
       let tab = start.startTab;
-      if (dx <= -48) tab += 1;
-      else if (dx >= 48) tab -= 1;
+      if (dx <= -40) tab += 1;
+      else if (dx >= 40) tab -= 1;
       else tab = Math.round(start.startTab - dx / width);
       setMobileTab(tab);
       return;
@@ -964,8 +1049,10 @@ $("mobile-tabs").addEventListener("click", (event) => {
     if (!isPhone()) {
       track.classList.remove("dragging");
       document.documentElement.style.removeProperty("--mobile-tab");
+      if (!document.body.classList.contains("chart-full")) setChartInteractive(true);
     } else {
       setMobileTab(state.mobileTab, { persist: false });
+      if (!document.body.classList.contains("chart-full")) setChartInteractive(true);
     }
     window.dispatchEvent(new Event("resize"));
   });
@@ -1179,7 +1266,8 @@ function stepChart(direction) {
 }
 
 function chartSwipeActive() {
-  return document.body.classList.contains("chart-full") || (isPhone() && state.mobileTab === 1);
+  // Ticker step only in full screen; normal Charts tab keeps pan/zoom.
+  return document.body.classList.contains("chart-full");
 }
 
 let chartTouch = null;
@@ -1208,6 +1296,10 @@ $("chart").addEventListener("touchend", (event) => {
   stepChart(dy < 0 ? 1 : -1);
 });
 $("chart").addEventListener("touchcancel", () => { chartTouch = null; });
+$("chart-full-btn").addEventListener("click", () => {
+  if (!state.selected && $("chart-symbol").textContent === "—") return;
+  enterChartFull();
+});
 $("chart-exit").addEventListener("click", closeChart);
 
 function updateLiveBar() {
@@ -1562,6 +1654,7 @@ $("quick-send").addEventListener("click", async () => {
         risk_dollars: dollars ? Number(dollars) : null,
         stop: stop ? Number(stop) : null,
         price: quick.orderType === "limit" ? Number($("quick-limit").value) : null,
+        auto_be_profit: $("quick-auto-be").checked,
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -1577,9 +1670,67 @@ $("quick-send").addEventListener("click", async () => {
   }
 });
 
+const MANAGED_STATUS = {
+  pending_fill: "Waiting for fill",
+  watching: "Watching",
+  be_moved: "B/E moved",
+  scaled_out: "3R partial done",
+  done: "Done",
+  cancelled: "Cancelled",
+  error: "Error",
+};
+
+function renderManagedTrades(trades) {
+  const body = $("managed-trades-body");
+  const active = (trades || []).filter((item) => !["done", "cancelled"].includes(item.status));
+  if (!active.length) {
+    body.innerHTML = '<p class="order-hint">No active Auto B/E watchers.</p>';
+    return;
+  }
+  body.innerHTML = active.map((item) => {
+    const label = MANAGED_STATUS[item.status] || item.status;
+    const last = (item.log && item.log.length) ? item.log[item.log.length - 1] : "";
+    return `<div class="managed-row" data-id="${item.id}">
+      <b>${item.symbol}</b>
+      <span>${item.side === "buy" ? "Long" : "Short"} ${item.remaining_shares}/${item.shares}</span>
+      <span class="managed-status">${label}</span>
+      <button type="button" class="cancel-managed" data-id="${item.id}">Turn off</button>
+      <span class="managed-log">${last}</span>
+    </div>`;
+  }).join("");
+}
+
+async function loadManagedTrades() {
+  try {
+    const res = await fetch("/api/orders/managed", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    renderManagedTrades(data.trades || []);
+  } catch (err) { /* next poll retries */ }
+}
+
+$("managed-trades").addEventListener("click", async (event) => {
+  const button = event.target.closest(".cancel-managed");
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  try {
+    const res = await fetch("/api/orders/managed/cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: button.dataset.id }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) popup("error", orderErrorText(data));
+  } catch (err) {
+    popup("error", "Could not turn off Auto B/E");
+  }
+  await loadManagedTrades();
+});
+
 renderOrderMenus();
 renderQuick();
 loadOpenOrders();
+loadManagedTrades();
 
 async function pollAlerts() {
   try {
@@ -1589,6 +1740,7 @@ async function pollAlerts() {
       for (const alert of data.alerts || []) popup(alert.kind, alert.message);
     }
   } catch (err) { /* the next poll retries */ }
+  loadManagedTrades();
   setTimeout(pollAlerts, 5000);
 }
 pollAlerts();
