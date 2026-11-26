@@ -212,6 +212,7 @@
   #managed-trades .managed-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid #222; }
   #managed-trades .managed-row:last-child { border-bottom: 0; }
   #managed-trades .managed-status { color: #5fd3c3; font-weight: 600; }
+  #managed-trades .managed-levels { color: var(--text); font-size: 12px; width: 100%; }
   #managed-trades .managed-log { color: var(--muted); font-size: 11px; width: 100%; }
   .quick-check { display: flex; align-items: center; gap: 8px; padding: 0 8px 8px; color: var(--text); cursor: pointer; }
   .quick-check input { width: 18px; height: 18px; accent-color: #5fd3c3; }
@@ -1680,6 +1681,14 @@ const MANAGED_STATUS = {
   error: "Error",
 };
 
+function managedLevelsText(item) {
+  if (item.fill_price == null || item.r == null) return "";
+  const parts = [`Fill $${money(item.fill_price)}`, `1R $${money(item.r)}`];
+  if (item.trigger_1r != null) parts.push(`+1R $${money(item.trigger_1r)}`);
+  if (item.trigger_3r != null) parts.push(`+3R $${money(item.trigger_3r)}`);
+  return parts.join(" · ");
+}
+
 function renderManagedTrades(trades) {
   const body = $("managed-trades-body");
   const active = (trades || []).filter((item) => !["done", "cancelled"].includes(item.status));
@@ -1690,11 +1699,13 @@ function renderManagedTrades(trades) {
   body.innerHTML = active.map((item) => {
     const label = MANAGED_STATUS[item.status] || item.status;
     const last = (item.log && item.log.length) ? item.log[item.log.length - 1] : "";
+    const levels = managedLevelsText(item);
     return `<div class="managed-row" data-id="${item.id}">
       <b>${item.symbol}</b>
       <span>${item.side === "buy" ? "Long" : "Short"} ${item.remaining_shares}/${item.shares}</span>
       <span class="managed-status">${label}</span>
       <button type="button" class="cancel-managed" data-id="${item.id}">Turn off</button>
+      ${levels ? `<span class="managed-levels">${levels}</span>` : ""}
       <span class="managed-log">${last}</span>
     </div>`;
   }).join("");

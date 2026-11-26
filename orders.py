@@ -392,6 +392,58 @@ def favor_r_multiple(last: float, entry: float, stop: float, side: str) -> float
     return (float(entry) - float(last)) / one_r
 
 
+def auto_be_levels(fill: float, stop: float, side: str) -> dict[str, float]:
+    """R and trigger prices from the actual fill. Breakeven is the fill itself."""
+    fill_price = float(_cents(Decimal(str(fill))))
+    one_r = risk_per_share(fill_price, stop)
+    if side == "buy":
+        trigger_1r = fill_price + one_r
+        trigger_3r = fill_price + 3 * one_r
+    else:
+        trigger_1r = fill_price - one_r
+        trigger_3r = fill_price - 3 * one_r
+    return {
+        "fill_price": fill_price,
+        "r": one_r,
+        "breakeven": fill_price,
+        "trigger_1r": float(_cents(Decimal(str(trigger_1r)))),
+        "trigger_3r": float(_cents(Decimal(str(trigger_3r)))),
+    }
+
+
+def average_fill_price(order: dict[str, Any]) -> float | None:
+    """Quantity-weighted average fill from Schwab EXECUTION/FILL legs. None until known."""
+    if not isinstance(order, dict):
+        return None
+    activities = order.get("orderActivityCollection")
+    if not isinstance(activities, list):
+        return None
+    total_qty = Decimal("0")
+    total_notional = Decimal("0")
+    for activity in activities:
+        if not isinstance(activity, dict):
+            continue
+        if str(activity.get("activityType") or "").upper() != "EXECUTION":
+            continue
+        if str(activity.get("executionType") or "").upper() != "FILL":
+            continue
+        legs = activity.get("executionLegs")
+        if not isinstance(legs, list):
+            continue
+        for leg in legs:
+            if not isinstance(leg, dict):
+                continue
+            qty = _decimal(leg.get("quantity"))
+            price = _decimal(leg.get("price"))
+            if qty is None or price is None or qty <= 0:
+                continue
+            total_qty += qty
+            total_notional += qty * price
+    if total_qty <= 0:
+        return None
+    return float(_cents(total_notional / total_qty))
+
+
 def quick_summary(plan: QuickOrder) -> str:
     side = "Buy" if plan.side == "buy" else "Sell"
     kind = "market" if plan.order_type == "market" else f"limit ${plan.entry:.2f}"
@@ -1013,7 +1065,11 @@ class OrderBook:
         last = _quote_price(quote, "lastPrice")
         if last is None:
             return
-        multiple = favor_r_multiple(float(last), snapshot["entry"], snapshot["stop"], snapshot["side"])
+        fill = snapshot.get("fill_price", snapshot.get("entry"))
+        if fill is None:
+            # Watching without a real fill price: keep waiting, do not use planned entry.
+            return
+        multiple = favor_r_multiple(float(last), float(fill), snapshot["stop"], snapshot["side"])
         if not snapshot.get("be_done") and multiple >= 1.0:
             self._managed_move_be(snapshot, client, float(last))
             with self.lock:
@@ -1048,6 +1104,25 @@ class OrderBook:
             return
         if event != "filled":
             return
+        fill = average_fill_price(body)
+        if fill is None:
+            # Status is FILLED but Schwab has not published execution legs yet.
+            # Keep waiting; never fall back to the planned entry for R.
+            return
+        levels = auto_be_levels(fill, trade["stop"], trade["side"])
+        if levels["r"] <= 0:
+            with self.lock:
+                live = self._managed_by_id(trade["id"])
+                if live is None or live.get("status") != "pending_fill":
+                    return
+                self._managed_log(live, f"Fill ${fill:.2f} equals stop; Auto B/E stopped.")
+                live["fill_price"] = levels["fill_price"]
+                live["entry"] = levels["fill_price"]
+                live["r"] = levels["r"]
+                live["status"] = "error"
+                live["updated_at"] = _utc_now()
+                self._save_managed_locked()
+            return
         stop_id = _child_stop_id(body)
         with self.lock:
             live = self._managed_by_id(trade["id"])
@@ -1055,7 +1130,19 @@ class OrderBook:
                 return
             if stop_id is not None:
                 live["stop_order_id"] = stop_id
-            self._managed_log(live, "Entry filled; watching for +1R / +3R.")
+            live["fill_price"] = levels["fill_price"]
+            live["entry"] = levels["fill_price"]
+            live["r"] = levels["r"]
+            live["trigger_1r"] = levels["trigger_1r"]
+            live["trigger_3r"] = levels["trigger_3r"]
+            self._managed_log(
+                live,
+                (
+                    f"Entry filled at ${levels['fill_price']:.2f}; "
+                    f"1R=${levels['r']:.2f}; watching +1R ${levels['trigger_1r']:.2f} "
+                    f"/ +3R ${levels['trigger_3r']:.2f}."
+                ),
+            )
             live["status"] = "watching"
             live["updated_at"] = _utc_now()
             self._save_managed_locked()
@@ -1079,7 +1166,8 @@ class OrderBook:
         stop_id = self._lookup_stop_id(trade, client)
         if stop_id is not None:
             self._cancel_working(client, trade["account_hash"], int(stop_id))
-        order = managed_stop_order(trade["symbol"], trade["side"], int(trade["remaining_shares"]), float(trade["entry"]))
+        breakeven = float(trade.get("fill_price", trade["entry"]))
+        order = managed_stop_order(trade["symbol"], trade["side"], int(trade["remaining_shares"]), breakeven)
         response = self.place(trade["account_hash"], order)
         if getattr(response, "status_code", 0) >= 400:
             _check(response, "Auto B/E stop")
@@ -1093,7 +1181,7 @@ class OrderBook:
             live["status"] = "be_moved"
             self._managed_log(
                 live,
-                f"+1R at ${last:.2f}: stop moved to breakeven ${float(live['entry']):.2f}.",
+                f"+1R at ${last:.2f}: stop moved to breakeven ${breakeven:.2f}.",
             )
             live["updated_at"] = _utc_now()
             self._save_managed_locked()
@@ -1105,7 +1193,8 @@ class OrderBook:
     def _managed_scale_out(self, trade: dict[str, Any], client: Any, last: float) -> None:
         sell_qty = scale_out_shares(int(trade["shares"]))
         remaining = max(0, int(trade["shares"]) - sell_qty)
-        # Keep stop at breakeven for the leftover (clearer than trailing).
+        # Keep stop at breakeven (actual fill) for the leftover (clearer than trailing).
+        breakeven = float(trade.get("fill_price", trade["entry"]))
         stop_id = self._lookup_stop_id(trade, client)
         if stop_id is not None:
             self._cancel_working(client, trade["account_hash"], int(stop_id))
@@ -1115,7 +1204,7 @@ class OrderBook:
             _check(response, "Auto B/E scale-out")
         new_stop_id = None
         if remaining > 0:
-            stop = managed_stop_order(trade["symbol"], trade["side"], remaining, float(trade["entry"]))
+            stop = managed_stop_order(trade["symbol"], trade["side"], remaining, breakeven)
             stop_response = self.place(trade["account_hash"], stop)
             if getattr(stop_response, "status_code", 0) >= 400:
                 _check(stop_response, "Auto B/E resized stop")
@@ -1167,9 +1256,13 @@ class OrderBook:
             "id": secrets.token_hex(8),
             "symbol": plan.symbol,
             "side": plan.side,
-            "entry": float(plan.entry),
+            "planned_entry": float(plan.entry),
+            "entry": None,
+            "fill_price": None,
             "stop": float(plan.stop),
-            "r": risk_per_share(plan.entry, plan.stop),
+            "r": None,
+            "trigger_1r": None,
+            "trigger_3r": None,
             "shares": int(plan.shares),
             "remaining_shares": int(plan.shares),
             "account_hash": plan.account_hash,

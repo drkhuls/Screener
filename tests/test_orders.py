@@ -12,6 +12,8 @@ from alerts import dispatch_order_alert  # noqa: E402
 from orders import (  # noqa: E402
     OrderBook,
     OrderError,
+    auto_be_levels,
+    average_fill_price,
     bracket_order,
     build_quick,
     equity_order,
@@ -456,6 +458,15 @@ def test_email_logs_when_smtp_is_unset_and_sms_is_a_placeholder(caplog, monkeypa
     assert "SMS placeholder" in caplog.text
 
 
+def _fill_activity(price: float, quantity: float = 9) -> dict:
+    return {
+        "activityType": "EXECUTION",
+        "executionType": "FILL",
+        "quantity": quantity,
+        "executionLegs": [{"legId": 1, "price": price, "quantity": quantity, "mismarkedQuantity": 0}],
+    }
+
+
 def test_auto_be_math_and_scale_out_rounds_up():
     assert scale_out_shares(1) == 1
     assert scale_out_shares(2) == 1
@@ -465,6 +476,21 @@ def test_auto_be_math_and_scale_out_rounds_up():
     assert favor_r_multiple(110.1, 100, 89.9, "buy") == pytest.approx(1.0)
     assert favor_r_multiple(130.3, 100, 89.9, "buy") == pytest.approx(3.0)
     assert favor_r_multiple(89.9, 100, 110.1, "sell") == pytest.approx(1.0)
+    levels = auto_be_levels(101.5, 89.9, "buy")
+    assert levels["fill_price"] == pytest.approx(101.5)
+    assert levels["r"] == pytest.approx(11.6)
+    assert levels["breakeven"] == pytest.approx(101.5)
+    assert levels["trigger_1r"] == pytest.approx(113.1)
+    assert levels["trigger_3r"] == pytest.approx(136.3)
+    short_levels = auto_be_levels(98.5, 110.1, "sell")
+    assert short_levels["r"] == pytest.approx(11.6)
+    assert short_levels["trigger_1r"] == pytest.approx(86.9)
+    assert short_levels["trigger_3r"] == pytest.approx(63.7)
+    assert average_fill_price({"status": "FILLED"}) is None
+    assert average_fill_price({
+        "status": "FILLED",
+        "orderActivityCollection": [_fill_activity(101.25, 4), _fill_activity(100.75, 6)],
+    }) == pytest.approx(100.95)
     auto = build_quick(
         {"symbol": "NVDA", "side": "buy", "risk_percent": "1", "auto_be_profit": True},
         QUICK_QUOTE,
@@ -486,6 +512,10 @@ def test_auto_be_watcher_moves_stop_then_scales_with_mocks(tmp_path):
     next_id = {"value": 500}
     orders = {}
     quotes = {"lastPrice": "100", "lowPrice": "90", "highPrice": "110"}
+    # Planned entry is 100; real fill is worse so R / triggers must follow 101.50.
+    fill_price = 101.50
+    stop_price = 89.90
+    levels = auto_be_levels(fill_price, stop_price, "buy")
 
     class Client:
         def get_order(self, order_id, account_hash):
@@ -553,23 +583,37 @@ def test_auto_be_watcher_moves_stop_then_scales_with_mocks(tmp_path):
     assert placed == []
     sent = book.send(preview["preview_id"])
     assert sent["placed"] is True and sent["order_id"] == 500
-    assert book.list_managed()["trades"][0]["status"] == "pending_fill"
+    registered = book.list_managed()["trades"][0]
+    assert registered["status"] == "pending_fill"
+    assert registered["fill_price"] is None and registered["entry"] is None and registered["r"] is None
+    assert registered["planned_entry"] == pytest.approx(100.0)
     assert placed[0][1]["orderStrategyType"] == "TRIGGER"
+
     orders[500]["status"] = "FILLED"
     book.poll_managed()
-    assert book.list_managed()["trades"][0]["status"] == "watching"
-    assert book.list_managed()["trades"][0]["stop_order_id"] == 501
+    assert book.list_managed()["trades"][0]["status"] == "pending_fill"
 
-    quotes["lastPrice"] = "110.10"
+    orders[500]["orderActivityCollection"] = [_fill_activity(fill_price, 9)]
+    book.poll_managed()
+    trade = book.list_managed()["trades"][0]
+    assert trade["status"] == "watching"
+    assert trade["stop_order_id"] == 501
+    assert trade["fill_price"] == pytest.approx(fill_price)
+    assert trade["entry"] == pytest.approx(fill_price)
+    assert trade["r"] == pytest.approx(levels["r"])
+    assert trade["trigger_1r"] == pytest.approx(levels["trigger_1r"])
+    assert trade["trigger_3r"] == pytest.approx(levels["trigger_3r"])
+
+    quotes["lastPrice"] = f"{levels['trigger_1r']:.2f}"
     book.poll_managed()
     trade = book.list_managed()["trades"][0]
     assert trade["status"] == "be_moved" and trade["be_done"] is True
     assert orders[501]["status"] == "CANCELED"
     be_stop = placed[1][1]
-    assert be_stop["orderType"] == "STOP" and be_stop["stopPrice"] == "100.00"
+    assert be_stop["orderType"] == "STOP" and be_stop["stopPrice"] == "101.50"
     assert be_stop["orderLegCollection"][0]["quantity"] == 9
 
-    quotes["lastPrice"] = "130.30"
+    quotes["lastPrice"] = f"{levels['trigger_3r']:.2f}"
     book.poll_managed()
     trade = book.list_managed()["trades"][0]
     assert trade["status"] == "scaled_out" and trade["scale_done"] is True
@@ -577,10 +621,11 @@ def test_auto_be_watcher_moves_stop_then_scales_with_mocks(tmp_path):
     scale = placed[2][1]
     assert scale["orderType"] == "MARKET" and scale["orderLegCollection"][0]["quantity"] == 3
     resized = placed[3][1]
-    assert resized["orderType"] == "STOP" and resized["stopPrice"] == "100.00"
+    assert resized["orderType"] == "STOP" and resized["stopPrice"] == "101.50"
     assert resized["orderLegCollection"][0]["quantity"] == 6
     assert any("+1R" in line for line in trade["log"])
     assert any("+3R" in line for line in trade["log"])
+    assert any("101.50" in line for line in trade["log"])
 
     canceled = book.cancel_managed(trade["id"])
     assert canceled["canceled"] is True
