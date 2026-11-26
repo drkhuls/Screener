@@ -212,6 +212,8 @@
   #managed-trades .managed-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid #222; }
   #managed-trades .managed-row:last-child { border-bottom: 0; }
   #managed-trades .managed-status { color: #5fd3c3; font-weight: 600; }
+  #managed-trades .managed-status.protect-warn { color: #e6c07b; }
+  #managed-trades .managed-status.protect-danger { color: #f07178; }
   #managed-trades .managed-levels { color: var(--text); font-size: 12px; width: 100%; }
   #managed-trades .managed-log { color: var(--muted); font-size: 11px; width: 100%; }
   .quick-check { display: flex; align-items: center; gap: 8px; padding: 0 8px 8px; color: var(--text); cursor: pointer; }
@@ -463,8 +465,8 @@
           </div>
         </section>
         <section class="box" id="managed-trades">
-          <h2>Auto B/E &amp; Profit</h2>
-          <div id="managed-trades-body"><p class="order-hint">No active Auto B/E watchers.</p></div>
+          <h2>Stop guard &amp; Auto B/E</h2>
+          <div id="managed-trades-body"><p class="order-hint">No active Quick order guards.</p></div>
         </section>
         <section class="box" id="open-orders">
           <h2>Pending orders</h2>
@@ -1676,14 +1678,43 @@ const MANAGED_STATUS = {
   watching: "Watching",
   be_moved: "B/E moved",
   scaled_out: "3R partial done",
+  stop_confirmed: "Stop confirmed",
+  lod_stop_confirmed: "Stop missing - placed LOD stop",
+  liquidated: "LOD stop failed - liquidated at market",
   done: "Done",
   cancelled: "Cancelled",
   error: "Error",
 };
 
+function managedStatusLabel(item) {
+  if (item.protect_message && !["watching", "be_moved", "scaled_out", "pending_fill"].includes(item.status)) {
+    return item.protect_message;
+  }
+  if (item.protect_status === "lod_stop_confirmed" && item.status === "watching") {
+    return (item.protect_message || "Stop missing - placed LOD stop") + " · Watching";
+  }
+  if (item.protect_status === "stop_confirmed" && item.status === "watching") {
+    return "Stop confirmed · Watching";
+  }
+  return item.protect_message && item.status === "pending_fill"
+    ? item.protect_message
+    : (MANAGED_STATUS[item.status] || item.status);
+}
+
+function managedStatusClass(item) {
+  if (item.status === "liquidated" || item.protect_status === "liquidated" || item.status === "error") {
+    return "managed-status protect-danger";
+  }
+  if (item.protect_status === "lod_stop_confirmed" || item.status === "lod_stop_confirmed") {
+    return "managed-status protect-warn";
+  }
+  return "managed-status";
+}
+
 function managedLevelsText(item) {
   if (item.fill_price == null || item.r == null) return "";
   const parts = [`Fill $${money(item.fill_price)}`, `1R $${money(item.r)}`];
+  if (item.stop != null) parts.push(`Stop $${money(item.stop)}`);
   if (item.trigger_1r != null) parts.push(`+1R $${money(item.trigger_1r)}`);
   if (item.trigger_3r != null) parts.push(`+3R $${money(item.trigger_3r)}`);
   return parts.join(" · ");
@@ -1693,17 +1724,17 @@ function renderManagedTrades(trades) {
   const body = $("managed-trades-body");
   const active = (trades || []).filter((item) => !["done", "cancelled"].includes(item.status));
   if (!active.length) {
-    body.innerHTML = '<p class="order-hint">No active Auto B/E watchers.</p>';
+    body.innerHTML = '<p class="order-hint">No active Quick order guards.</p>';
     return;
   }
   body.innerHTML = active.map((item) => {
-    const label = MANAGED_STATUS[item.status] || item.status;
+    const label = managedStatusLabel(item);
     const last = (item.log && item.log.length) ? item.log[item.log.length - 1] : "";
     const levels = managedLevelsText(item);
     return `<div class="managed-row" data-id="${item.id}">
       <b>${item.symbol}</b>
       <span>${item.side === "buy" ? "Long" : "Short"} ${item.remaining_shares}/${item.shares}</span>
-      <span class="managed-status">${label}</span>
+      <span class="${managedStatusClass(item)}">${label}</span>
       <button type="button" class="cancel-managed" data-id="${item.id}">Turn off</button>
       ${levels ? `<span class="managed-levels">${levels}</span>` : ""}
       <span class="managed-log">${last}</span>
@@ -1733,7 +1764,7 @@ $("managed-trades").addEventListener("click", async (event) => {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) popup("error", orderErrorText(data));
   } catch (err) {
-    popup("error", "Could not turn off Auto B/E");
+    popup("error", "Could not turn off position guard");
   }
   await loadManagedTrades();
 });

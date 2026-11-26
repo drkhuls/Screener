@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import backend  # noqa: E402
 from alerts import dispatch_order_alert  # noqa: E402
+import orders as orders_mod  # noqa: E402
 from orders import (  # noqa: E402
     OrderBook,
     OrderError,
@@ -21,8 +22,10 @@ from orders import (  # noqa: E402
     managed_market_exit,
     managed_stop_order,
     normalize_ticket,
+    protect_labels,
     quick_shares,
     read_account,
+    replacement_stop_price,
     scale_out_shares,
     tif_choices,
 )
@@ -127,6 +130,7 @@ def test_review_does_not_place_and_send_is_the_only_schwab_call(monkeypatch):
         assert html.index('id="order-entry"') < html.index('id="quick-order"') < html.index('id="managed-trades"') < html.index('id="open-orders"')
         assert ">Quick order<" in html and 'id="quick-send"' in html
         assert 'id="quick-auto-be"' in html and "Auto B/E" in html
+        assert "Stop guard" in html and "No active Quick order guards." in html
         assert 'id="chart-full-btn"' in html and "Full screen" in html
         ticket = html[html.index('id="quick-ticket"'):html.index('id="quick-type-market"')]
         assert 'id="quick-side"' in ticket and 'id="quick-symbol"' in ticket and 'id="quick-send"' in ticket
@@ -661,3 +665,238 @@ def test_demo_auto_be_confirm_does_not_call_schwab(tmp_path):
     confirmed = book.send(preview["preview_id"])
     assert confirmed["placed"] is False
     assert book.list_managed()["trades"] == []
+
+
+def _protect_book(tmp_path, *, quotes, orders, placed, next_id, side="buy", auto_be=False):
+    """OrderBook + fake Schwab client for stop-guard scenarios."""
+
+    class Client:
+        def get_order(self, order_id, account_hash):
+            assert account_hash == "HASH"
+            return _schwab_response(200, orders[int(order_id)])
+
+        def cancel_order(self, order_id, account_hash):
+            orders[int(order_id)] = {"orderId": int(order_id), "status": "CANCELED", "orderType": "STOP"}
+            return _schwab_response(200, {})
+
+    def place(account_hash, order):
+        built = order.build()
+        order_id = next_id["value"]
+        next_id["value"] += 1
+        placed.append((account_hash, built))
+        if built.get("orderStrategyType") == "TRIGGER":
+            child_id = next_id["value"]
+            next_id["value"] += 1
+            child = built["childOrderStrategies"][0]
+            orders[order_id] = {
+                "orderId": order_id,
+                "status": "WORKING",
+                "orderType": built["orderType"],
+                "childOrderStrategies": [{
+                    "orderId": child_id,
+                    "status": "WORKING",
+                    "orderType": child["orderType"],
+                    "stopPrice": child.get("stopPrice"),
+                }],
+            }
+            orders[child_id] = {
+                "orderId": child_id,
+                "status": "WORKING",
+                "orderType": child["orderType"],
+                "stopPrice": child.get("stopPrice"),
+            }
+        else:
+            orders[order_id] = {
+                "orderId": order_id,
+                "status": "WORKING",
+                "orderType": built["orderType"],
+                "stopPrice": built.get("stopPrice"),
+                "orderLegCollection": built.get("orderLegCollection"),
+            }
+
+        class Response:
+            status_code = 201
+            headers = {"Location": f"https://api.schwabapi.com/trader/v1/accounts/HASH/orders/{order_id}"}
+
+        return Response()
+
+    book = OrderBook(
+        mode=lambda: "schwab",
+        quote=lambda _symbol: quotes,
+        account=lambda: ("HASH", "1"),
+        place=place,
+        equity=lambda: 10000,
+        client=lambda: Client(),
+        managed_path=tmp_path / "managed_trades.json",
+    )
+    raw = {"symbol": "NVDA", "side": side, "risk_percent": "1"}
+    if auto_be:
+        raw["auto_be_profit"] = True
+    preview = book.quick_send(raw)
+    sent = book.send(preview["preview_id"])
+    return book, sent
+
+
+def test_stop_guard_confirms_working_stop(tmp_path, monkeypatch):
+    monkeypatch.setattr(orders_mod, "PROTECT_CONFIRM_INTERVAL_SEC", 0)
+    placed = []
+    next_id = {"value": 700}
+    orders = {}
+    quotes = dict(QUICK_QUOTE)
+    book, sent = _protect_book(tmp_path, quotes=quotes, orders=orders, placed=placed, next_id=next_id)
+    assert sent["placed"] is True
+    trade = book.list_managed()["trades"][0]
+    assert trade["status"] == "pending_fill"
+    assert trade["auto_be_profit"] is False
+    assert trade["protect_status"] == "pending"
+
+    entry_id = sent["order_id"]
+    child_id = entry_id + 1
+    orders[entry_id]["status"] = "FILLED"
+    orders[entry_id]["orderActivityCollection"] = [_fill_activity(100.0, trade["shares"])]
+    book.poll_managed()
+    trade = book.list_managed()["trades"][0]
+    assert trade["protect_status"] == "stop_confirmed"
+    assert trade["protect_message"] == "Stop confirmed"
+    assert trade["status"] == "stop_confirmed"
+    assert trade["stop_order_id"] == child_id
+    assert trade["fill_price"] == pytest.approx(100.0)
+    assert any("Stop confirmed" in line for line in trade["log"])
+    alerts = book.drain_alerts()
+    assert any(a["message"] == "NVDA: Stop confirmed." for a in alerts)
+
+
+def test_stop_guard_missing_stop_places_lod_and_confirms(tmp_path, monkeypatch):
+    monkeypatch.setattr(orders_mod, "PROTECT_CONFIRM_INTERVAL_SEC", 0)
+    placed = []
+    next_id = {"value": 800}
+    orders = {}
+    quotes = {"lastPrice": "100", "lowPrice": "91.25", "highPrice": "110"}
+    book, sent = _protect_book(tmp_path, quotes=quotes, orders=orders, placed=placed, next_id=next_id)
+    entry_id = sent["order_id"]
+    child_id = entry_id + 1
+    shares = book.list_managed()["trades"][0]["shares"]
+    # Entry filled but protective child never went live.
+    orders[entry_id]["status"] = "FILLED"
+    orders[entry_id]["orderActivityCollection"] = [_fill_activity(100.0, shares)]
+    orders[entry_id]["childOrderStrategies"] = []
+    orders[child_id]["status"] = "CANCELED"
+    book.poll_managed()
+    trade = book.list_managed()["trades"][0]
+    assert trade["protect_status"] == "lod_stop_confirmed"
+    assert trade["protect_message"] == "Stop missing - placed LOD stop"
+    assert trade["status"] == "lod_stop_confirmed"
+    assert trade["stop"] == pytest.approx(91.25)
+    levels = auto_be_levels(100.0, 91.25, "buy")
+    assert trade["r"] == pytest.approx(levels["r"])
+    assert trade["trigger_1r"] == pytest.approx(levels["trigger_1r"])
+    lod = placed[1][1]
+    assert lod["orderType"] == "STOP" and lod["stopPrice"] == "91.25"
+    assert lod["orderLegCollection"][0]["instruction"] == "SELL"
+    assert lod["orderLegCollection"][0]["quantity"] == shares
+    assert trade["stop_order_id"] == 802
+    alerts = book.drain_alerts()
+    assert any("Stop missing - placed LOD stop" in a["message"] for a in alerts)
+
+
+def test_stop_guard_lod_rejected_liquidates_at_market(tmp_path, monkeypatch):
+    monkeypatch.setattr(orders_mod, "PROTECT_CONFIRM_INTERVAL_SEC", 0)
+    placed = []
+    next_id = {"value": 900}
+    orders = {}
+    # Entry uses a normal quote; replacement stop is then rejected (e.g. price already through).
+    quotes = {"lastPrice": "100", "lowPrice": "90", "highPrice": "110"}
+    book, sent = _protect_book(tmp_path, quotes=quotes, orders=orders, placed=placed, next_id=next_id)
+    entry_id = sent["order_id"]
+    child_id = entry_id + 1
+    shares = book.list_managed()["trades"][0]["shares"]
+    orders[entry_id]["status"] = "FILLED"
+    orders[entry_id]["orderActivityCollection"] = [_fill_activity(100.0, shares)]
+    orders[entry_id]["childOrderStrategies"] = []
+    orders[child_id]["status"] = "REJECTED"
+
+    # First non-bracket place is the LOD stop → mark rejected when polled.
+    original_place = book.place
+
+    def place_and_reject(account_hash, order):
+        response = original_place(account_hash, order)
+        built = order.build()
+        if built.get("orderType") == "STOP":
+            oid = int(response.headers["Location"].rsplit("/", 1)[-1])
+            orders[oid]["status"] = "REJECTED"
+        return response
+
+    book.place = place_and_reject
+    book.poll_managed()
+    trade = book.list_managed()["trades"][0]
+    assert trade["protect_status"] == "liquidated"
+    assert trade["status"] == "liquidated"
+    assert trade["remaining_shares"] == 0
+    assert trade["protect_message"] == "LOD stop failed - liquidated at market"
+    assert placed[1][1]["orderType"] == "STOP"
+    assert placed[2][1]["orderType"] == "MARKET"
+    assert placed[2][1]["orderLegCollection"][0]["instruction"] == "SELL"
+    assert placed[2][1]["orderLegCollection"][0]["quantity"] == shares
+    alerts = book.drain_alerts()
+    assert any(a["kind"] == "error" and "liquidated at market" in a["message"] for a in alerts)
+
+
+def test_stop_guard_short_mirrors_hod_then_buy_stop(tmp_path, monkeypatch):
+    monkeypatch.setattr(orders_mod, "PROTECT_CONFIRM_INTERVAL_SEC", 0)
+    placed = []
+    next_id = {"value": 1000}
+    orders = {}
+    quotes = {"lastPrice": "100", "lowPrice": "90", "highPrice": "108.5"}
+    book, sent = _protect_book(
+        tmp_path, quotes=quotes, orders=orders, placed=placed, next_id=next_id, side="sell"
+    )
+    entry_id = sent["order_id"]
+    child_id = entry_id + 1
+    shares = book.list_managed()["trades"][0]["shares"]
+    orders[entry_id]["status"] = "FILLED"
+    orders[entry_id]["orderActivityCollection"] = [_fill_activity(100.0, shares)]
+    del orders[entry_id]["childOrderStrategies"]
+    orders[child_id]["status"] = "CANCELED"
+    book.poll_managed()
+    trade = book.list_managed()["trades"][0]
+    assert trade["side"] == "sell"
+    assert trade["protect_status"] == "lod_stop_confirmed"
+    assert trade["protect_message"] == "Stop missing - placed HOD stop"
+    assert trade["stop"] == pytest.approx(108.5)
+    assert replacement_stop_price(quotes, "sell") == pytest.approx(108.5)
+    assert protect_labels("sell")["lod_placed"] == "Stop missing - placed HOD stop"
+    hod = placed[1][1]
+    assert hod["orderType"] == "STOP" and hod["stopPrice"] == "108.50"
+    assert hod["orderLegCollection"][0]["instruction"] == "BUY"
+    levels = auto_be_levels(100.0, 108.5, "sell")
+    assert trade["r"] == pytest.approx(levels["r"])
+    assert trade["trigger_1r"] == pytest.approx(levels["trigger_1r"])
+
+
+def test_stop_guard_with_auto_be_uses_lod_stop_for_r(tmp_path, monkeypatch):
+    monkeypatch.setattr(orders_mod, "PROTECT_CONFIRM_INTERVAL_SEC", 0)
+    placed = []
+    next_id = {"value": 1100}
+    orders = {}
+    quotes = {"lastPrice": "100", "lowPrice": "92", "highPrice": "110"}
+    book, sent = _protect_book(
+        tmp_path, quotes=quotes, orders=orders, placed=placed, next_id=next_id, auto_be=True
+    )
+    entry_id = sent["order_id"]
+    child_id = entry_id + 1
+    shares = book.list_managed()["trades"][0]["shares"]
+    fill_price = 101.0
+    orders[entry_id]["status"] = "FILLED"
+    orders[entry_id]["orderActivityCollection"] = [_fill_activity(fill_price, shares)]
+    orders[entry_id]["childOrderStrategies"] = []
+    orders[child_id]["status"] = "REJECTED"
+    book.poll_managed()
+    trade = book.list_managed()["trades"][0]
+    assert trade["auto_be_profit"] is True
+    assert trade["status"] == "watching"
+    assert trade["protect_status"] == "lod_stop_confirmed"
+    assert trade["stop"] == pytest.approx(92.0)
+    levels = auto_be_levels(fill_price, 92.0, "buy")
+    assert trade["r"] == pytest.approx(levels["r"])
+    assert trade["trigger_1r"] == pytest.approx(levels["trigger_1r"])
+    assert trade["trigger_3r"] == pytest.approx(levels["trigger_3r"])

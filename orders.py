@@ -32,11 +32,27 @@ SYMBOL = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
 HERE = Path(__file__).resolve().parent
 MANAGED_PATH = Path(os.environ.get("SCREENER_MANAGED", HERE / "managed_trades.json"))
 MANAGED_ACTIVE = {"pending_fill", "watching", "be_moved", "scaled_out"}
+# Burst confirm after fill: ~5 × 0.35s ≈ 1.75s per phase (stop / LOD / exit).
+PROTECT_CONFIRM_ATTEMPTS = 5
+PROTECT_CONFIRM_INTERVAL_SEC = 0.35
+# Watcher polls faster while an entry is still awaiting fill + stop confirm.
+PROTECT_POLL_SEC = 1.0
+WATCH_POLL_SEC = 5.0
+DEAD_ORDER_STATUSES = {
+    "REJECTED",
+    "CANCELED",
+    "CANCELLED",
+    "EXPIRED",
+    "REPLACED",
+}
 STATUS_LABEL = {
     "pending_fill": "Waiting for fill",
     "watching": "Watching",
     "be_moved": "B/E moved",
     "scaled_out": "3R partial done",
+    "stop_confirmed": "Stop confirmed",
+    "lod_stop_confirmed": "Stop missing - placed LOD stop",
+    "liquidated": "LOD stop failed - liquidated at market",
     "done": "Done",
     "cancelled": "Cancelled",
     "error": "Error",
@@ -545,6 +561,44 @@ def _child_stop_id(order: dict[str, Any]) -> int | None:
     return None
 
 
+def order_state(order: dict[str, Any] | None) -> str:
+    """Classify a Schwab order: ``live``, ``filled``, ``dead``, or ``unknown``."""
+    if not isinstance(order, dict):
+        return "unknown"
+    status = str(order.get("status") or "").upper()
+    if status in OPEN_STATUSES:
+        return "live"
+    if status == "FILLED":
+        return "filled"
+    if status in DEAD_ORDER_STATUSES:
+        return "dead"
+    return "unknown"
+
+
+def replacement_stop_price(quote: dict[str, Any], side: str) -> float:
+    """Protective replacement: LOD for longs, HOD for shorts (at that moment)."""
+    if side == "buy":
+        low = _quote_price(quote, "lowPrice")
+        if low is None:
+            raise OrderError("No low of day for that ticker")
+        return float(_cents(low))
+    high = _quote_price(quote, "highPrice")
+    if high is None:
+        raise OrderError("No high of day for that ticker")
+    return float(_cents(high))
+
+
+def protect_labels(side: str) -> dict[str, str]:
+    """User-facing safety-net phrases. Shorts say HOD instead of LOD."""
+    extreme = "LOD" if side == "buy" else "HOD"
+    return {
+        "stop_confirmed": "Stop confirmed",
+        "lod_placed": f"Stop missing - placed {extreme} stop",
+        "liquidated": f"{extreme} stop failed - liquidated at market",
+        "stopped_out": "Protective stop already filled",
+    }
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -874,8 +928,8 @@ class OrderBook:
                     "fill_message": f"Filled: {side} {plan.shares} {plan.symbol}.",
                     "reject_message": f"Schwab rejected the {plan.symbol} order.",
                 })
-            if plan.auto_be_profit:
-                self._register_managed(plan, order_id)
+            # Every Quick order gets a server-side stop guard (works if the phone closes).
+            self._register_managed(plan, order_id)
         message = "Order sent. " + quick_summary(plan)
         if order_id is None:
             message += " Schwab did not return an order id."
@@ -974,7 +1028,13 @@ class OrderBook:
                     self.poll_managed()
             except Exception as exc:
                 log.warning("Order status: %s", exc)
-            stop.wait(5)
+            stop.wait(self._watch_interval())
+
+    def _watch_interval(self) -> float:
+        """Poll faster while a Quick entry still needs fill + stop confirmation."""
+        with self.lock:
+            urgent = any(item.get("status") == "pending_fill" for item in self.managed)
+        return PROTECT_POLL_SEC if urgent else WATCH_POLL_SEC
 
     def poll_orders(self) -> None:
         client = self.client()
@@ -1012,19 +1072,19 @@ class OrderBook:
         return {"trades": trades, "mode": self.mode()}
 
     def cancel_managed(self, trade_id: str) -> dict[str, Any]:
-        """Stop Auto B/E for one position. Leaves working Schwab stop orders alone."""
+        """Stop the position guard / Auto B/E. Leaves working Schwab stop orders alone."""
         with self.lock:
             trade = next((item for item in self.managed if item.get("id") == str(trade_id)), None)
             if trade is None:
-                raise OrderError("Auto B/E watcher not found")
+                raise OrderError("Position guard not found")
             if trade.get("status") in {"done", "cancelled"}:
                 return {"canceled": True, "id": trade["id"], "trade": dict(trade)}
-            self._managed_log(trade, "Auto B/E turned off by user.")
+            self._managed_log(trade, "Position guard turned off by user.")
             trade["status"] = "cancelled"
             trade["updated_at"] = _utc_now()
             self._save_managed_locked()
             snapshot = dict(trade)
-        self.notify("submit", f"Auto B/E off for {snapshot['symbol']}.", enqueue=True)
+        self.notify("submit", f"Position guard off for {snapshot['symbol']}.", enqueue=True)
         return {"canceled": True, "id": snapshot["id"], "trade": snapshot}
 
     def poll_managed(self) -> None:
@@ -1097,8 +1157,10 @@ class OrderBook:
                 live = self._managed_by_id(trade["id"])
                 if live is None:
                     return
-                self._managed_log(live, "Entry rejected; Auto B/E stopped.")
+                self._managed_log(live, "Entry rejected; position guard stopped.")
                 live["status"] = "error"
+                live["protect_status"] = "error"
+                live["protect_message"] = "Entry rejected"
                 live["updated_at"] = _utc_now()
                 self._save_managed_locked()
             return
@@ -1109,45 +1171,317 @@ class OrderBook:
             # Status is FILLED but Schwab has not published execution legs yet.
             # Keep waiting; never fall back to the planned entry for R.
             return
-        levels = auto_be_levels(fill, trade["stop"], trade["side"])
-        if levels["r"] <= 0:
-            with self.lock:
-                live = self._managed_by_id(trade["id"])
-                if live is None or live.get("status") != "pending_fill":
-                    return
-                self._managed_log(live, f"Fill ${fill:.2f} equals stop; Auto B/E stopped.")
-                live["fill_price"] = levels["fill_price"]
-                live["entry"] = levels["fill_price"]
-                live["r"] = levels["r"]
-                live["status"] = "error"
-                live["updated_at"] = _utc_now()
-                self._save_managed_locked()
-            return
-        stop_id = _child_stop_id(body)
+        # Confirm the protective stop is live; replace at LOD/HOD or liquidate if not.
+        self._protect_after_fill(trade, client, body, float(fill))
+
+    def _protect_after_fill(
+        self,
+        trade: dict[str, Any],
+        client: Any,
+        entry_body: dict[str, Any],
+        fill: float,
+    ) -> None:
+        """After entry fill: confirm stop live → LOD/HOD replace → market liquidate."""
+        labels = protect_labels(trade["side"])
+        account_hash = trade["account_hash"]
+        symbol = trade["symbol"]
+        side = trade["side"]
+        shares = int(trade["shares"])
+        planned_stop = float(trade["stop"])
+        stop_id = _child_stop_id(entry_body)
+
         with self.lock:
             live = self._managed_by_id(trade["id"])
             if live is None or live.get("status") != "pending_fill":
                 return
+            live["fill_price"] = float(_cents(Decimal(str(fill))))
+            live["entry"] = live["fill_price"]
             if stop_id is not None:
                 live["stop_order_id"] = stop_id
+            self._managed_log(live, f"Entry filled at ${live['fill_price']:.2f}; confirming protective stop.")
+            live["updated_at"] = _utc_now()
+            self._save_managed_locked()
+            fill_price = float(live["fill_price"])
+
+        # 1) Confirm bracket child stop is actually working.
+        if stop_id is not None:
+            state = self._poll_order_state(client, account_hash, int(stop_id))
+            log.info("Stop guard %s: child stop %s state=%s", symbol, stop_id, state)
+            if state == "live":
+                self._complete_protect(
+                    trade["id"],
+                    fill=fill_price,
+                    stop_price=planned_stop,
+                    stop_order_id=int(stop_id),
+                    protect_status="stop_confirmed",
+                    protect_message=labels["stop_confirmed"],
+                )
+                return
+            if state == "filled":
+                self._complete_protect(
+                    trade["id"],
+                    fill=fill_price,
+                    stop_price=planned_stop,
+                    stop_order_id=int(stop_id),
+                    protect_status="stop_confirmed",
+                    protect_message=labels["stopped_out"],
+                    remaining_shares=0,
+                    force_status="done",
+                )
+                return
+            reason = "rejected/canceled" if state == "dead" else "not working"
+            self._protect_log(trade["id"], f"Protective stop {reason}; placing day-extreme replacement.")
+        else:
+            self._protect_log(trade["id"], "Protective stop missing; placing day-extreme replacement.")
+
+        # 2) Replacement stop at LOD (long) or HOD (short).
+        try:
+            quote = self.quote(symbol)
+            replace_price = replacement_stop_price(quote, side)
+        except Exception as exc:
+            log.warning("Stop guard %s: day extreme quote failed: %s", symbol, exc)
+            self._protect_log(trade["id"], f"Could not read day extreme ({exc}); liquidating.")
+            self._liquidate_protect(trade["id"], client, account_hash, symbol, side, shares, labels)
+            return
+
+        try:
+            order = managed_stop_order(symbol, side, shares, replace_price)
+            response = self.place(account_hash, order)
+        except Exception as exc:
+            log.warning("Stop guard %s: LOD/HOD place failed: %s", symbol, exc)
+            self._protect_log(trade["id"], f"Replacement stop place failed ({exc}); liquidating.")
+            self._liquidate_protect(trade["id"], client, account_hash, symbol, side, shares, labels)
+            return
+        if getattr(response, "status_code", 0) >= 400:
+            detail = schwab_detail(response) or f"HTTP {getattr(response, 'status_code', '?')}"
+            self._protect_log(trade["id"], f"Replacement stop rejected ({detail}); liquidating.")
+            self._liquidate_protect(trade["id"], client, account_hash, symbol, side, shares, labels)
+            return
+
+        new_id = _order_id(getattr(response, "headers", {}) or {})
+        if new_id is None:
+            self._protect_log(trade["id"], "Replacement stop had no order id; liquidating.")
+            self._liquidate_protect(trade["id"], client, account_hash, symbol, side, shares, labels)
+            return
+
+        self._protect_log(
+            trade["id"],
+            f"Placed replacement stop ${replace_price:.2f} (order {new_id}); confirming.",
+        )
+        state = self._poll_order_state(client, account_hash, int(new_id))
+        log.info("Stop guard %s: replacement stop %s state=%s", symbol, new_id, state)
+        if state == "live":
+            self._complete_protect(
+                trade["id"],
+                fill=fill_price,
+                stop_price=float(replace_price),
+                stop_order_id=int(new_id),
+                protect_status="lod_stop_confirmed",
+                protect_message=labels["lod_placed"],
+            )
+            return
+        if state == "filled":
+            self._complete_protect(
+                trade["id"],
+                fill=fill_price,
+                stop_price=float(replace_price),
+                stop_order_id=int(new_id),
+                protect_status="lod_stop_confirmed",
+                protect_message=labels["stopped_out"],
+                remaining_shares=0,
+                force_status="done",
+            )
+            return
+
+        self._protect_log(trade["id"], f"Replacement stop not live ({state}); liquidating at market.")
+        self._liquidate_protect(trade["id"], client, account_hash, symbol, side, shares, labels)
+
+    def _liquidate_protect(
+        self,
+        trade_id: str,
+        client: Any,
+        account_hash: str,
+        symbol: str,
+        side: str,
+        shares: int,
+        labels: dict[str, str],
+    ) -> None:
+        try:
+            order = managed_market_exit(symbol, side, shares)
+            response = self.place(account_hash, order)
+        except Exception as exc:
+            self._fail_protect(trade_id, f"Market liquidation failed to send: {exc}")
+            return
+        if getattr(response, "status_code", 0) >= 400:
+            detail = schwab_detail(response) or f"HTTP {getattr(response, 'status_code', '?')}"
+            self._fail_protect(trade_id, f"Market liquidation rejected: {detail}")
+            return
+        exit_id = _order_id(getattr(response, "headers", {}) or {})
+        if exit_id is None:
+            self._fail_protect(trade_id, "Market liquidation sent but Schwab returned no order id.")
+            return
+        self._protect_log(trade_id, f"Liquidation market order {exit_id} sent; confirming.")
+        state = self._poll_exit_state(client, account_hash, int(exit_id))
+        log.info("Stop guard %s: liquidation %s state=%s", symbol, exit_id, state)
+        if state in {"filled", "accepted"}:
+            with self.lock:
+                live = self._managed_by_id(trade_id)
+                fill = float(live.get("fill_price") or live.get("entry") or 0) if live else 0.0
+                stop = float(live["stop"]) if live and live.get("stop") is not None else fill
+            self._complete_protect(
+                trade_id,
+                fill=fill,
+                stop_price=stop,
+                stop_order_id=None,
+                protect_status="liquidated",
+                protect_message=labels["liquidated"],
+                remaining_shares=0,
+                force_status="liquidated",
+                exit_order_id=int(exit_id),
+            )
+            return
+        self._fail_protect(
+            trade_id,
+            f"Liquidation order {exit_id} not accepted ({state}). Check the position manually.",
+        )
+
+    def _poll_order_state(self, client: Any, account_hash: str, order_id: int) -> str:
+        """Burst-poll until live/filled/dead, or unknown after short retries."""
+        last = "unknown"
+        for attempt in range(PROTECT_CONFIRM_ATTEMPTS):
+            try:
+                response = client.get_order(int(order_id), account_hash)
+            except Exception as exc:
+                log.warning("Stop guard order %s: %s", order_id, exc)
+                last = "unknown"
+            else:
+                if getattr(response, "status_code", 200) >= 400:
+                    last = "unknown"
+                else:
+                    try:
+                        body = response.json()
+                    except Exception:
+                        body = None
+                    last = order_state(body if isinstance(body, dict) else None)
+                    if last in {"live", "filled", "dead"}:
+                        return last
+            if attempt + 1 < PROTECT_CONFIRM_ATTEMPTS:
+                time.sleep(PROTECT_CONFIRM_INTERVAL_SEC)
+        return last
+
+    def _poll_exit_state(self, client: Any, account_hash: str, order_id: int) -> str:
+        """Confirm liquidation accepted or filled within the short window."""
+        saw_accepted = False
+        for attempt in range(PROTECT_CONFIRM_ATTEMPTS):
+            try:
+                response = client.get_order(int(order_id), account_hash)
+            except Exception as exc:
+                log.warning("Stop guard exit %s: %s", order_id, exc)
+            else:
+                if getattr(response, "status_code", 200) < 400:
+                    try:
+                        body = response.json()
+                    except Exception:
+                        body = None
+                    state = order_state(body if isinstance(body, dict) else None)
+                    if state == "filled":
+                        return "filled"
+                    if state == "dead":
+                        return "rejected"
+                    if state == "live":
+                        saw_accepted = True
+            if attempt + 1 < PROTECT_CONFIRM_ATTEMPTS:
+                time.sleep(PROTECT_CONFIRM_INTERVAL_SEC)
+        return "accepted" if saw_accepted else "unknown"
+
+    def _complete_protect(
+        self,
+        trade_id: str,
+        *,
+        fill: float,
+        stop_price: float,
+        stop_order_id: int | None,
+        protect_status: str,
+        protect_message: str,
+        remaining_shares: int | None = None,
+        force_status: str | None = None,
+        exit_order_id: int | None = None,
+    ) -> None:
+        """Persist fill, live stop (for R), protect status; start Auto B/E when enabled."""
+        with self.lock:
+            live = self._managed_by_id(trade_id)
+            if live is None or live.get("status") != "pending_fill":
+                return
+            side = live["side"]
+            levels = auto_be_levels(fill, stop_price, side)
             live["fill_price"] = levels["fill_price"]
             live["entry"] = levels["fill_price"]
+            # R / Auto B/E triggers follow the stop that is actually live.
+            live["stop"] = float(stop_price)
             live["r"] = levels["r"]
             live["trigger_1r"] = levels["trigger_1r"]
             live["trigger_3r"] = levels["trigger_3r"]
-            self._managed_log(
-                live,
-                (
-                    f"Entry filled at ${levels['fill_price']:.2f}; "
-                    f"1R=${levels['r']:.2f}; watching +1R ${levels['trigger_1r']:.2f} "
-                    f"/ +3R ${levels['trigger_3r']:.2f}."
-                ),
-            )
-            live["status"] = "watching"
+            live["stop_order_id"] = stop_order_id
+            if exit_order_id is not None:
+                live["exit_order_id"] = exit_order_id
+            if remaining_shares is not None:
+                live["remaining_shares"] = int(remaining_shares)
+            live["protect_status"] = protect_status
+            live["protect_message"] = protect_message
+            self._managed_log(live, protect_message + ".")
+            if force_status is not None:
+                live["status"] = force_status
+            elif levels["r"] <= 0:
+                live["status"] = "error"
+                self._managed_log(live, f"Fill ${levels['fill_price']:.2f} equals stop; guard stopped.")
+            elif live.get("auto_be_profit"):
+                live["status"] = "watching"
+                self._managed_log(
+                    live,
+                    (
+                        f"1R=${levels['r']:.2f}; watching +1R ${levels['trigger_1r']:.2f} "
+                        f"/ +3R ${levels['trigger_3r']:.2f}."
+                    ),
+                )
+            elif protect_status == "liquidated":
+                live["status"] = "liquidated"
+            elif protect_status == "lod_stop_confirmed":
+                live["status"] = "lod_stop_confirmed"
+            else:
+                live["status"] = "stop_confirmed"
             live["updated_at"] = _utc_now()
             self._save_managed_locked()
             symbol = live["symbol"]
-        self.notify("submit", f"Auto B/E watching {symbol}.", enqueue=True)
+            auto = bool(live.get("auto_be_profit"))
+            status = live["status"]
+        alert_kind = "error" if protect_status == "liquidated" else "submit"
+        self.notify(alert_kind, f"{symbol}: {protect_message}.", enqueue=True)
+        if auto and status == "watching":
+            self.notify("submit", f"Auto B/E watching {symbol}.", enqueue=True)
+        log.info("Stop guard %s: %s (status=%s)", symbol, protect_message, status)
+
+    def _protect_log(self, trade_id: str, message: str) -> None:
+        with self.lock:
+            live = self._managed_by_id(trade_id)
+            if live is None:
+                return
+            self._managed_log(live, message)
+            live["updated_at"] = _utc_now()
+            self._save_managed_locked()
+
+    def _fail_protect(self, trade_id: str, message: str) -> None:
+        with self.lock:
+            live = self._managed_by_id(trade_id)
+            if live is None:
+                return
+            self._managed_log(live, message)
+            live["status"] = "error"
+            live["protect_status"] = "error"
+            live["protect_message"] = message
+            live["updated_at"] = _utc_now()
+            self._save_managed_locked()
+            symbol = live.get("symbol") or "?"
+        self.notify("error", f"{symbol}: {message}", enqueue=True)
 
     def _lookup_stop_id(self, trade: dict[str, Any], client: Any) -> int | None:
         if trade.get("stop_order_id") is not None:
@@ -1252,6 +1586,8 @@ class OrderBook:
             _check(response, "Auto B/E stop cancel")
 
     def _register_managed(self, plan: QuickOrder, entry_order_id: int) -> None:
+        auto = bool(plan.auto_be_profit)
+        kind = "Auto B/E + stop guard" if auto else "stop guard"
         trade = {
             "id": secrets.token_hex(8),
             "symbol": plan.symbol,
@@ -1259,6 +1595,7 @@ class OrderBook:
             "planned_entry": float(plan.entry),
             "entry": None,
             "fill_price": None,
+            "planned_stop": float(plan.stop),
             "stop": float(plan.stop),
             "r": None,
             "trigger_1r": None,
@@ -1269,16 +1606,19 @@ class OrderBook:
             "entry_order_id": int(entry_order_id),
             "stop_order_id": None,
             "status": "pending_fill",
+            "protect_status": "pending",
+            "protect_message": "Waiting for fill",
+            "auto_be_profit": auto,
             "be_done": False,
             "scale_done": False,
-            "log": [f"Registered Auto B/E for {plan.shares} {plan.symbol}; waiting for fill."],
+            "log": [f"Registered {kind} for {plan.shares} {plan.symbol}; waiting for fill."],
             "created_at": _utc_now(),
             "updated_at": _utc_now(),
         }
         with self.lock:
             self.managed.append(trade)
             self._save_managed_locked()
-        log.info("Auto B/E registered %s entry=%s", plan.symbol, entry_order_id)
+        log.info("Stop guard registered %s entry=%s auto_be=%s", plan.symbol, entry_order_id, auto)
 
     def _managed_by_id(self, trade_id: str) -> dict[str, Any] | None:
         return next((item for item in self.managed if item.get("id") == trade_id), None)
