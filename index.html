@@ -28,8 +28,7 @@
   #token-banner.urgent, #token-banner.expired, #token-banner.missing { display: block; background: #5c1010; color: #fff; font-weight: 600; }
   #token-banner code { background: rgba(0,0,0,.35); padding: 1px 5px; border-radius: 3px; }
   body { display: flex; flex-direction: column; height: 100vh; }
-  main { display: grid; grid-template-columns: minmax(560px, 680px) 1fr; gap: 12px; padding: 12px 14px; flex: 1; min-height: 0; }
-  .left { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+  main { display: flex; flex-direction: column; padding: 12px 14px; flex: 1; min-height: 0; }
   .box { background: var(--panel); border: 1px solid var(--line); }
 
   /* Section A: Top Scans (thinkorswim style) */
@@ -148,16 +147,55 @@
   #chart-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); pointer-events: none; z-index: 2; }
   #chart-exit[hidden] { display: none; }
   body.chart-full { overflow: hidden; height: 100vh; }
-  body.chart-full header, body.chart-full #token-banner, body.chart-full #errors, body.chart-full .left { display: none; }
-  body.chart-full main { display: block; padding: 0; height: 100vh; }
+  body.chart-full header, body.chart-full #token-banner, body.chart-full #errors, body.chart-full .left,
+  body.chart-full #mobile-tabs, body.chart-full #tab-scans, body.chart-full #tab-orders { display: none; }
+  body.chart-full main { display: flex; flex-direction: column; padding: 0; height: 100vh; }
+  body.chart-full #tabs-viewport, body.chart-full #tabs-track, body.chart-full #tab-charts { display: contents; }
   body.chart-full .chart-box { position: fixed; inset: 0; z-index: 40; display: flex; min-height: 100vh; background: #121212; }
   body.chart-full #chart { min-height: 0; height: auto; flex: 1; }
+
+  #mobile-tabs { display: none; }
+  #tabs-viewport { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #tabs-track {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(560px, 680px) 1fr;
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 12px;
+  }
+  #tab-scans {
+    grid-column: 1;
+    grid-row: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+  }
+  #tab-orders {
+    grid-column: 1;
+    grid-row: 2;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  #tab-charts {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  #tab-charts .chart-box { flex: 1; min-height: 0; }
 
   @media (max-width: 980px) {
     body { height: auto; }
     header { flex-wrap: wrap; gap: 8px; }
-    main { grid-template-columns: 1fr; height: auto; padding: 8px; }
-    .left, .order-row, .watchlist, .add-ticker, .chart-head { flex-wrap: wrap; }
+    main { padding: 8px; }
+    #tabs-track { grid-template-columns: 1fr; grid-template-rows: auto; height: auto; }
+    #tab-scans, #tab-orders, #tab-charts { grid-column: 1; grid-row: auto; }
+    #tab-charts { min-height: 520px; }
+    .order-row, .watchlist, .add-ticker, .chart-head { flex-wrap: wrap; }
     .table-wrap { max-height: 70vh; -webkit-overflow-scrolling: touch; }
     button, label.file-btn, .add-ticker input, #order-symbol, #order-price, #order-shares, #quick-order button, #quick-order input, .chart-btn, .pager button, .cancel-order, #chart-exit {
       min-height: 44px;
@@ -166,6 +204,89 @@
     th, td { padding: 10px 8px; }
     #chart { height: 70vh; }
     button.scan { grid-template-columns: 1fr minmax(96px, 34%); min-height: 48px; }
+  }
+
+  /* Phone: 3 swipe tabs (Scans / Charts / Orders) */
+  @media (max-width: 700px) {
+    body { height: 100dvh; overflow: hidden; }
+    header { flex-shrink: 0; }
+    #token-banner, #errors { flex-shrink: 0; }
+    main {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+      padding: 0;
+      gap: 0;
+      overflow: hidden;
+    }
+    #mobile-tabs {
+      display: flex;
+      flex-shrink: 0;
+      border-bottom: 1px solid var(--line);
+      background: #1a1a1a;
+    }
+    #mobile-tabs button {
+      flex: 1;
+      min-height: 44px;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      color: var(--muted);
+      font-weight: 600;
+      border-bottom: 2px solid transparent;
+    }
+    #mobile-tabs button[aria-selected="true"] {
+      color: var(--text);
+      border-bottom-color: #5fd3c3;
+      background: #222;
+    }
+    #tabs-viewport {
+      overflow: hidden;
+      touch-action: pan-y;
+    }
+    #tabs-track {
+      display: flex;
+      flex-direction: row;
+      width: 300%;
+      height: 100%;
+      gap: 0;
+      transform: translate3d(calc(var(--mobile-tab, 0) * -33.333333%), 0, 0);
+      transition: transform 0.28s ease;
+      will-change: transform;
+    }
+    #tabs-track.dragging { transition: none; }
+    .tab-pane {
+      flex: 0 0 33.333333%;
+      width: 33.333333%;
+      height: 100%;
+      min-height: 0;
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 8px;
+      gap: 8px;
+    }
+    #tab-scans, #tab-orders, #tab-charts {
+      grid-column: auto;
+      grid-row: auto;
+    }
+    #tab-scans .table-wrap { max-height: none; flex: 1; }
+    #tab-charts {
+      overflow: hidden;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    #tab-charts .chart-box {
+      flex: 1;
+      min-height: 0;
+      border-left: 0;
+      border-right: 0;
+      border-radius: 0;
+    }
+    #chart { height: auto; min-height: 0; flex: 1; touch-action: none; }
+    #chart-exit { display: none !important; }
+    .chart-head { flex-wrap: wrap; }
   }
 </style>
 </head>
@@ -180,112 +301,125 @@
 <div id="token-banner"></div>
 <div id="errors"></div>
 <main>
-  <div class="left">
-    <section class="box" id="scans">
-      <div class="scans-head">
-        <span>Top Scans ▾</span>
-        <button type="button" id="scan-clear" hidden>Show all</button>
-      </div>
-      <div class="watchlist">
-        <label class="file-btn">Upload<input id="watchlist-file" type="file" accept=".txt,.csv,text/plain,text/csv" aria-label="Watchlist file"></label>
-        <button type="button" id="watchlist-replace" title="Replace the universe with this file">Replace</button>
-        <button type="button" id="watchlist-merge" title="Add this file to the universe">Merge</button>
-        <span id="watchlist-note" class="watch-note"></span>
-      </div>
-      <div id="scan-rows"></div>
-    </section>
-    <section class="box" id="table-panel">
-      <div class="table-wrap">
-        <table>
-          <thead><tr id="head"></tr></thead>
-          <tbody id="rows"></tbody>
-        </table>
-      </div>
-      <div id="pager" class="pager" hidden></div>
-      <p id="ticker-peek" class="ticker-peek">Tap a ticker for price and percent change.</p>
-    </section>
-    <form id="add-ticker" class="box add-ticker">
-      <input id="add-symbol" type="text" maxlength="12" placeholder="Add ticker" autocomplete="off" spellcheck="false" aria-label="Add ticker">
-      <button type="submit">Add</button>
-      <span id="add-note" class="watch-note"></span>
-    </form>
-    <section class="box" id="order-entry">
-      <button type="button" class="order-toggle" id="order-toggle" aria-expanded="true" aria-controls="order-body">Order Entry ▾</button>
-      <div id="order-body">
-        <div class="order-row">
-          <button type="button" id="order-side" class="buy" aria-pressed="false">Buy</button>
-          <div class="menu">
-            <button type="button" id="order-type" aria-haspopup="listbox" aria-expanded="false">Market</button>
-            <ul id="order-type-menu" class="menu-list" role="listbox" hidden></ul>
+  <nav id="mobile-tabs" aria-label="Mobile views">
+    <button type="button" data-tab="0" aria-selected="true">Scans</button>
+    <button type="button" data-tab="1" aria-selected="false">Charts</button>
+    <button type="button" data-tab="2" aria-selected="false">Orders</button>
+  </nav>
+  <div id="tabs-viewport">
+    <div id="tabs-track">
+      <div class="tab-pane" id="tab-scans" data-tab="0">
+        <section class="box" id="scans">
+          <div class="scans-head">
+            <span>Top Scans ▾</span>
+            <button type="button" id="scan-clear" hidden>Show all</button>
           </div>
-          <div class="menu">
-            <button type="button" id="order-tif" aria-haspopup="listbox" aria-expanded="false">Day</button>
-            <ul id="order-tif-menu" class="menu-list" role="listbox" hidden></ul>
+          <div class="watchlist">
+            <label class="file-btn">Upload<input id="watchlist-file" type="file" accept=".txt,.csv,text/plain,text/csv" aria-label="Watchlist file"></label>
+            <button type="button" id="watchlist-replace" title="Replace the universe with this file">Replace</button>
+            <button type="button" id="watchlist-merge" title="Add this file to the universe">Merge</button>
+            <span id="watchlist-note" class="watch-note"></span>
           </div>
-          <div class="shares">
-            <button type="button" id="shares-down" aria-label="Decrease shares by 10">−</button>
-            <input id="order-shares" type="number" min="1" step="10" value="100" aria-label="Shares">
-            <button type="button" id="shares-up" aria-label="Increase shares by 10">+</button>
+          <div id="scan-rows"></div>
+        </section>
+        <section class="box" id="table-panel">
+          <div class="table-wrap">
+            <table>
+              <thead><tr id="head"></tr></thead>
+              <tbody id="rows"></tbody>
+            </table>
           </div>
-        </div>
-        <div class="order-row" id="order-price-row" hidden>
-          <span id="order-price-label">Limit</span>
-          <input id="order-price" inputmode="decimal" placeholder="Price" autocomplete="off" aria-label="Price">
-        </div>
-        <form id="order-form" class="order-row">
-          <input id="order-symbol" type="text" maxlength="12" placeholder="Ticker" autocomplete="off" spellcheck="false" aria-label="Ticker">
-          <button type="submit" id="order-review">Review</button>
+          <div id="pager" class="pager" hidden></div>
+          <p id="ticker-peek" class="ticker-peek">Tap a ticker for price and percent change.</p>
+        </section>
+        <form id="add-ticker" class="box add-ticker">
+          <input id="add-symbol" type="text" maxlength="12" placeholder="Add ticker" autocomplete="off" spellcheck="false" aria-label="Add ticker">
+          <button type="submit">Add</button>
+          <span id="add-note" class="watch-note"></span>
         </form>
-        <p class="order-hint">Ticker only. Two Schwab apps: quotes use <code>python backend.py login</code>. Send uses the trading app. From /root/Screener run <code>python backend.py login-trade --manual</code>. The screener service reads the new trade token on its own. Use <code>sudo systemctl restart screener</code> only after .env changes.</p>
       </div>
-    </section>
-    <section class="box" id="quick-order">
-      <h2>Quick order</h2>
-      <div class="order-row" id="quick-ticket">
-        <button type="button" id="quick-side" class="buy" aria-pressed="false">Buy</button>
-        <input id="quick-symbol" type="text" maxlength="12" placeholder="Ticker" autocomplete="off" spellcheck="false" aria-label="Quick ticker">
-        <button type="button" id="quick-send" class="buy">Send</button>
+      <div class="tab-pane" id="tab-charts" data-tab="1">
+        <section class="box chart-box">
+          <div class="chart-head">
+            <b id="chart-symbol">—</b>
+            <div class="legend" id="legend"></div>
+            <span id="ohlc"></span>
+            <div class="chart-actions">
+              <button type="button" id="chart-exit" hidden>Exit</button>
+              <button type="button" id="bw" aria-pressed="false" title="Hollow up candles and filled down candles">B&amp;W</button>
+              <button type="button" id="theme">Dark mode</button>
+            </div>
+          </div>
+          <div id="chart"><div id="chart-msg">Chart or hold a ticker</div></div>
+        </section>
       </div>
-      <div class="order-row">
-        <button type="button" id="quick-type-market" aria-pressed="true">Market</button>
-        <button type="button" id="quick-type-limit" aria-pressed="false">Limit</button>
-        <button type="button" id="quick-tif-day" aria-pressed="true">Day</button>
-        <button type="button" id="quick-tif-gtc" aria-pressed="false">GTC</button>
-      </div>
-      <div class="order-row" id="quick-risk">
-        <button type="button" data-risk="1" aria-pressed="false">1%</button>
-        <button type="button" data-risk="0.5" aria-pressed="false">0.5%</button>
-        <button type="button" data-risk="0.33" aria-pressed="false">0.33%</button>
-        <button type="button" data-risk="0.25" aria-pressed="true">0.25%</button>
-        <input id="quick-dollars" inputmode="decimal" placeholder="Risk $" autocomplete="off" aria-label="Dollar risk">
-      </div>
-      <div class="order-row">
-        <span class="quick-label">Custom stop</span>
-        <input id="quick-stop" inputmode="decimal" placeholder="Custom stop" autocomplete="off" aria-label="Custom stop">
-      </div>
-      <div class="order-row" id="quick-limit-row" hidden>
-        <span class="quick-label">Limit</span>
-        <input id="quick-limit" inputmode="decimal" placeholder="Limit" autocomplete="off" aria-label="Limit price">
-      </div>
-    </section>
-    <section class="box" id="open-orders">
-      <h2>Pending orders</h2>
-      <div id="open-orders-body"><p class="order-hint">Loading…</p></div>
-    </section>
-  </div>
-  <section class="box chart-box">
-    <div class="chart-head">
-      <b id="chart-symbol">—</b>
-      <div class="legend" id="legend"></div>
-      <span id="ohlc"></span>
-      <div class="chart-actions">
-        <button type="button" id="chart-exit" hidden>Exit</button>
-        <button type="button" id="bw" aria-pressed="false" title="Hollow up candles and filled down candles">B&amp;W</button>
-        <button type="button" id="theme">Dark mode</button>
+      <div class="tab-pane" id="tab-orders" data-tab="2">
+        <section class="box" id="order-entry">
+          <button type="button" class="order-toggle" id="order-toggle" aria-expanded="true" aria-controls="order-body">Order Entry ▾</button>
+          <div id="order-body">
+            <div class="order-row">
+              <button type="button" id="order-side" class="buy" aria-pressed="false">Buy</button>
+              <div class="menu">
+                <button type="button" id="order-type" aria-haspopup="listbox" aria-expanded="false">Market</button>
+                <ul id="order-type-menu" class="menu-list" role="listbox" hidden></ul>
+              </div>
+              <div class="menu">
+                <button type="button" id="order-tif" aria-haspopup="listbox" aria-expanded="false">Day</button>
+                <ul id="order-tif-menu" class="menu-list" role="listbox" hidden></ul>
+              </div>
+              <div class="shares">
+                <button type="button" id="shares-down" aria-label="Decrease shares by 10">−</button>
+                <input id="order-shares" type="number" min="1" step="10" value="100" aria-label="Shares">
+                <button type="button" id="shares-up" aria-label="Increase shares by 10">+</button>
+              </div>
+            </div>
+            <div class="order-row" id="order-price-row" hidden>
+              <span id="order-price-label">Limit</span>
+              <input id="order-price" inputmode="decimal" placeholder="Price" autocomplete="off" aria-label="Price">
+            </div>
+            <form id="order-form" class="order-row">
+              <input id="order-symbol" type="text" maxlength="12" placeholder="Ticker" autocomplete="off" spellcheck="false" aria-label="Ticker">
+              <button type="submit" id="order-review">Review</button>
+            </form>
+            <p class="order-hint">Ticker only. Two Schwab apps: quotes use <code>python backend.py login</code>. Send uses the trading app. From /root/Screener run <code>python backend.py login-trade --manual</code>. The screener service reads the new trade token on its own. Use <code>sudo systemctl restart screener</code> only after .env changes.</p>
+          </div>
+        </section>
+        <section class="box" id="quick-order">
+          <h2>Quick order</h2>
+          <div class="order-row" id="quick-ticket">
+            <button type="button" id="quick-side" class="buy" aria-pressed="false">Buy</button>
+            <input id="quick-symbol" type="text" maxlength="12" placeholder="Ticker" autocomplete="off" spellcheck="false" aria-label="Quick ticker">
+            <button type="button" id="quick-send" class="buy">Send</button>
+          </div>
+          <div class="order-row">
+            <button type="button" id="quick-type-market" aria-pressed="true">Market</button>
+            <button type="button" id="quick-type-limit" aria-pressed="false">Limit</button>
+            <button type="button" id="quick-tif-day" aria-pressed="true">Day</button>
+            <button type="button" id="quick-tif-gtc" aria-pressed="false">GTC</button>
+          </div>
+          <div class="order-row" id="quick-risk">
+            <button type="button" data-risk="1" aria-pressed="false">1%</button>
+            <button type="button" data-risk="0.5" aria-pressed="false">0.5%</button>
+            <button type="button" data-risk="0.33" aria-pressed="false">0.33%</button>
+            <button type="button" data-risk="0.25" aria-pressed="true">0.25%</button>
+            <input id="quick-dollars" inputmode="decimal" placeholder="Risk $" autocomplete="off" aria-label="Dollar risk">
+          </div>
+          <div class="order-row">
+            <span class="quick-label">Custom stop</span>
+            <input id="quick-stop" inputmode="decimal" placeholder="Custom stop" autocomplete="off" aria-label="Custom stop">
+          </div>
+          <div class="order-row" id="quick-limit-row" hidden>
+            <span class="quick-label">Limit</span>
+            <input id="quick-limit" inputmode="decimal" placeholder="Limit" autocomplete="off" aria-label="Limit price">
+          </div>
+        </section>
+        <section class="box" id="open-orders">
+          <h2>Pending orders</h2>
+          <div id="open-orders-body"><p class="order-hint">Loading…</p></div>
+        </section>
       </div>
     </div>
-    <div id="chart"><div id="chart-msg">Chart or hold a ticker</div></div>
-  </section>
+  </div>
 </main>
 <div id="order-page" class="order-page" hidden>
   <div class="order-page-card" id="order-card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="order-page-title">
@@ -412,7 +546,11 @@ const state = {
   data: null,
   chartBars: null,
   chartVolume: null,
+  mobileTab: 0,
 };
+const MOBILE_MQ = window.matchMedia("(max-width: 700px)");
+const isPhone = () => MOBILE_MQ.matches;
+let chartUiReady = false;
 if (!COLUMNS.some((column) => column.key === state.sort.key)) {
   state.sort = { key: "pct_from_close", dir: "desc" };
 }
@@ -681,12 +819,34 @@ function showPeek(symbol) {
   peek.innerHTML = `<b>${stock.symbol}</b> ${fmtPrice(stock.price)} <span class="${signClass(stock.pct_from_close)}">${fmtPct(stock.pct_from_close)}</span>`;
 }
 
+function setMobileTab(index, { persist = true } = {}) {
+  const tab = Math.max(0, Math.min(2, Number(index) || 0));
+  state.mobileTab = tab;
+  document.documentElement.style.setProperty("--mobile-tab", String(tab));
+  for (const button of $("mobile-tabs").querySelectorAll("[data-tab]")) {
+    button.setAttribute("aria-selected", String(Number(button.dataset.tab) === tab));
+  }
+  if (persist) {
+    try { localStorage.setItem("screener.mobileTab", String(tab)); }
+    catch (err) { /* storage can be blocked */ }
+  }
+  if (tab === 1 && state.selected && chartUiReady) loadChart(state.selected);
+  window.dispatchEvent(new Event("resize"));
+}
+
 function openChart(symbol) {
-  document.body.classList.add("chart-full");
-  $("chart-exit").hidden = false;
   state.selected = symbol;
   localStorage.setItem("screener.symbol", symbol);
   renderTable();
+  if (isPhone()) {
+    document.body.classList.remove("chart-full");
+    $("chart-exit").hidden = true;
+    setMobileTab(1);
+    loadChart(symbol);
+    return;
+  }
+  document.body.classList.add("chart-full");
+  $("chart-exit").hidden = false;
   loadChart(symbol);
 }
 
@@ -703,6 +863,10 @@ $("rows").addEventListener("click", (event) => {
     return;
   }
   showPeek(tr.dataset.symbol);
+  if (isPhone()) {
+    loadChart(tr.dataset.symbol);
+    setMobileTab(1);
+  }
 });
 
 let pressTimer = 0;
@@ -722,6 +886,90 @@ function clearPress() {
 $("rows").addEventListener("touchend", clearPress);
 $("rows").addEventListener("touchmove", clearPress);
 $("rows").addEventListener("touchcancel", clearPress);
+
+$("mobile-tabs").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-tab]");
+  if (!button) return;
+  setMobileTab(button.dataset.tab);
+});
+
+(function setupMobileSwipe() {
+  const viewport = $("tabs-viewport");
+  const track = $("tabs-track");
+  let swipe = null;
+
+  viewport.addEventListener("touchstart", (event) => {
+    if (!isPhone() || event.touches.length !== 1) return;
+    if (event.target.closest("input, textarea, select, button, .menu-list, #order-page")) return;
+    const touch = event.touches[0];
+    swipe = {
+      x: touch.clientX,
+      y: touch.clientY,
+      id: touch.identifier,
+      startTab: state.mobileTab,
+      axis: null,
+      dragged: false,
+    };
+  }, { passive: true });
+
+  viewport.addEventListener("touchmove", (event) => {
+    if (!swipe) return;
+    const touch = [...event.touches].find((item) => item.identifier === swipe.id);
+    if (!touch) return;
+    const dx = touch.clientX - swipe.x;
+    const dy = touch.clientY - swipe.y;
+    if (!swipe.axis) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      swipe.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+      if (swipe.axis === "x") track.classList.add("dragging");
+    }
+    if (swipe.axis === "x") {
+      const width = viewport.clientWidth || 1;
+      const next = swipe.startTab - dx / width;
+      const clamped = Math.max(0, Math.min(2, next));
+      document.documentElement.style.setProperty("--mobile-tab", String(clamped));
+      swipe.dragged = true;
+      event.preventDefault();
+    }
+  }, { passive: false });
+
+  function endSwipe(event) {
+    if (!swipe) return;
+    const touch = [...event.changedTouches].find((item) => item.identifier === swipe.id);
+    const start = swipe;
+    swipe = null;
+    track.classList.remove("dragging");
+    if (!touch || !isPhone()) {
+      setMobileTab(state.mobileTab, { persist: false });
+      return;
+    }
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (start.axis === "x" || (start.dragged && Math.abs(dx) >= Math.abs(dy))) {
+      const width = viewport.clientWidth || 1;
+      let tab = start.startTab;
+      if (dx <= -48) tab += 1;
+      else if (dx >= 48) tab -= 1;
+      else tab = Math.round(start.startTab - dx / width);
+      setMobileTab(tab);
+      return;
+    }
+    setMobileTab(start.startTab, { persist: false });
+  }
+
+  viewport.addEventListener("touchend", endSwipe);
+  viewport.addEventListener("touchcancel", endSwipe);
+
+  MOBILE_MQ.addEventListener("change", () => {
+    if (!isPhone()) {
+      track.classList.remove("dragging");
+      document.documentElement.style.removeProperty("--mobile-tab");
+    } else {
+      setMobileTab(state.mobileTab, { persist: false });
+    }
+    window.dispatchEvent(new Event("resize"));
+  });
+})();
 
 /* Section C: chart */
 const chart = LightweightCharts.createChart($("chart"), {
@@ -914,20 +1162,34 @@ function stepChart(direction) {
   if (!list.length) return;
   const current = $("chart-symbol").textContent;
   let index = list.findIndex((row) => row.symbol === current);
+  if (index < 0) index = list.findIndex((row) => row.symbol === state.selected);
   if (index < 0) index = 0;
   const next = (index + direction + list.length) % list.length;
   state.page = Math.floor(next / PAGE_SIZE) + 1;
-  openChart(list[next].symbol);
+  const symbol = list[next].symbol;
+  state.selected = symbol;
+  localStorage.setItem("screener.symbol", symbol);
+  renderTable();
+  if (isPhone()) {
+    setMobileTab(1, { persist: false });
+    loadChart(symbol);
+    return;
+  }
+  openChart(symbol);
+}
+
+function chartSwipeActive() {
+  return document.body.classList.contains("chart-full") || (isPhone() && state.mobileTab === 1);
 }
 
 let chartTouch = null;
 $("chart").addEventListener("touchstart", (event) => {
-  if (!document.body.classList.contains("chart-full") || event.touches.length !== 1) return;
+  if (!chartSwipeActive() || event.touches.length !== 1) return;
   const touch = event.touches[0];
   chartTouch = { x: touch.clientX, y: touch.clientY, id: touch.identifier };
 }, { passive: true });
 $("chart").addEventListener("touchmove", (event) => {
-  if (!chartTouch || !document.body.classList.contains("chart-full")) return;
+  if (!chartTouch || !chartSwipeActive()) return;
   const touch = [...event.touches].find((item) => item.identifier === chartTouch.id);
   if (!touch) return;
   const dx = touch.clientX - chartTouch.x;
@@ -939,7 +1201,7 @@ $("chart").addEventListener("touchend", (event) => {
   const touch = [...event.changedTouches].find((item) => item.identifier === chartTouch.id);
   const start = chartTouch;
   chartTouch = null;
-  if (!touch || !document.body.classList.contains("chart-full")) return;
+  if (!touch || !chartSwipeActive()) return;
   const dx = touch.clientX - start.x;
   const dy = touch.clientY - start.y;
   if (Math.abs(dy) < 48 || Math.abs(dy) < Math.abs(dx)) return;
@@ -971,6 +1233,14 @@ chart.subscribeCrosshairMove((param) => {
   const bar = param.seriesData && param.seriesData.get(candleSeries);
   $("ohlc").textContent = bar ? `O ${bar.open.toFixed(2)}  H ${bar.high.toFixed(2)}  L ${bar.low.toFixed(2)}  C ${bar.close.toFixed(2)}` : "";
 });
+
+chartUiReady = true;
+try {
+  const savedTab = Number(localStorage.getItem("screener.mobileTab"));
+  if (Number.isInteger(savedTab) && savedTab >= 0 && savedTab <= 2) state.mobileTab = savedTab;
+} catch (err) { /* storage can be blocked */ }
+setMobileTab(state.mobileTab, { persist: false });
+if (state.selected) loadChart(state.selected);
 
 poll();
 

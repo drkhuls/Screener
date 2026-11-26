@@ -123,7 +123,9 @@ def test_review_does_not_place_and_send_is_the_only_schwab_call(monkeypatch):
         ticket = html[html.index('id="quick-ticket"'):html.index('id="quick-type-market"')]
         assert 'id="quick-side"' in ticket and 'id="quick-symbol"' in ticket and 'id="quick-send"' in ticket
         assert 'data-risk="0.25" aria-pressed="true"' in html
-        assert html.index('id="order-entry"') < html.index('id="chart"')
+        # Phone tabs: Scans → Charts → Orders (desktop CSS still puts orders under the table).
+        assert 'id="mobile-tabs"' in html and 'id="tab-scans"' in html and 'id="tab-charts"' in html and 'id="tab-orders"' in html
+        assert html.index('id="tab-scans"') < html.index('id="chart"') < html.index('id="order-entry"')
         assert 'id="order-send"' in html and 'id="order-cancel"' in html
         assert 'id="open-orders"' in html and 'id="chart-exit"' in html and "chart-btn" in html
         assert "EXTO" not in html and "GTC EXT" not in html and '["ext"' not in html
