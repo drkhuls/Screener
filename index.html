@@ -149,6 +149,11 @@
     border-radius: 10px;
     overflow: hidden;
   }
+  #scans {
+    overflow: visible;
+    position: relative;
+    z-index: 20;
+  }
 
   /* Section headings / dropdown look */
   .scans-head,
@@ -471,6 +476,17 @@
   .menu > button[aria-expanded="true"] {
     border-color: #85d65d;
     background: var(--hover-green);
+  }
+  .scans-add.menu > button,
+  #scan-add {
+    min-width: 34px;
+    width: 34px;
+    height: 30px;
+    padding: 0;
+    font-size: 18px;
+    font-weight: 650;
+    line-height: 1;
+    text-align: center;
   }
   .menu-list {
     position: absolute;
@@ -994,7 +1010,12 @@
       font-size: 16px;
     }
     .menu > button { height: 42px; }
-    .scans-add > button {
+    #tab-scans #scans {
+      overflow: visible;
+      max-height: none;
+    }
+    .scans-add.menu > button,
+    #scan-add {
       width: 42px;
       min-width: 42px;
       height: 42px;
