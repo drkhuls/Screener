@@ -173,33 +173,93 @@
     color: var(--text);
   }
   .order-toggle:hover { background: var(--hover-green); border-color: transparent; border-bottom-color: var(--line); }
-  #scan-clear { margin-left: auto; padding: 3px 9px; font-weight: 500; min-height: 28px; }
-  #scan-clear[hidden] { display: none; }
-
-  .watchlist, .add-ticker {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--line);
+  .scans-head {
+    gap: 6px;
   }
-  .add-ticker { border-bottom: 0; }
-  .watchlist input[type="file"] { display: none; }
-  label.file-btn {
+  #scan-toggle {
     display: inline-flex;
     align-items: center;
-    min-height: 30px;
-    padding: 5px 11px;
-    background: #252525;
-    color: var(--text);
-    border: 1px solid var(--control);
-    border-radius: 5px;
+    gap: 6px;
+    min-width: 0;
+    flex: 1 1 auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 650;
+    text-align: left;
     cursor: pointer;
-    font-size: 12px;
     touch-action: manipulation;
   }
-  label.file-btn:hover { border-color: #85d65d; background: var(--hover-green); }
-  .add-ticker input { flex: 1; min-width: 0; }
+  #scan-toggle:hover { color: var(--green); }
+  #scan-toggle .scan-arrow { flex: 0 0 auto; color: var(--muted); font-weight: 500; }
+  #scan-current {
+    color: var(--muted);
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #scan-clear { margin-left: 0; padding: 3px 9px; font-weight: 500; min-height: 28px; flex: 0 0 auto; }
+  #scan-clear[hidden] { display: none; }
+  .scans-add.menu { flex: 0 0 auto; margin-left: auto; }
+  .scans-add > button {
+    min-width: 34px;
+    width: 34px;
+    height: 30px;
+    padding: 0;
+    font-size: 18px;
+    font-weight: 650;
+    line-height: 1;
+    text-align: center;
+  }
+  .scans-add .menu-list {
+    right: 0;
+    left: auto;
+    min-width: 220px;
+  }
+  .scans-add .menu-list li { list-style: none; }
+  .scans-add .menu-action {
+    display: flex;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    padding: 10px 12px;
+    font-size: 13px;
+    color: var(--text);
+  }
+  .scans-add .menu-action:hover { background: #353535; }
+  .scans-add .add-ticker-row {
+    display: none;
+    gap: 6px;
+    padding: 6px 8px 8px;
+    align-items: center;
+  }
+  .scans-add .add-ticker-row.open { display: flex; }
+  .scans-add .add-ticker-row input {
+    flex: 1;
+    min-width: 0;
+    height: 34px;
+    font-size: 13px;
+  }
+  .scans-add .add-ticker-row button {
+    flex: 0 0 auto;
+    height: 34px;
+    min-height: 34px;
+    padding: 0 10px;
+  }
+  .scans-add .watch-note {
+    display: block;
+    padding: 0 10px 8px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 400;
+  }
+  #scan-rows[hidden] { display: none; }
   .watch-note {
     color: var(--muted);
     font-size: 11px;
@@ -208,6 +268,21 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  td.sym { position: relative; }
+  button.unpin {
+    margin-left: 6px;
+    padding: 0 4px;
+    min-height: 0;
+    min-width: 0;
+    height: 18px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1;
+    vertical-align: middle;
+  }
+  button.unpin:hover { color: var(--red); background: transparent; border-color: transparent; }
 
   button.scan {
     display: grid;
@@ -674,7 +749,7 @@
     }
     #tab-charts .chart-box { height: auto; min-height: 480px; }
     #chart { height: 52vh; min-height: 320px; }
-    .order-row, .watchlist, .add-ticker, .chart-head { flex-wrap: wrap; }
+    .order-row, .chart-head { flex-wrap: wrap; }
     .table-wrap {
       max-height: none;
       -webkit-overflow-scrolling: touch;
@@ -846,7 +921,6 @@
     #tab-scans th:first-child { z-index: 3; background: #202020; }
     #tab-scans tr.selected td.sym { background: var(--sel); }
     #tab-scans table { width: max-content; min-width: 100%; }
-    #tab-scans #add-ticker { flex: 0 0 auto; }
     #tab-orders {
       height: 100%;
       overflow: auto;
@@ -905,23 +979,13 @@
       border-color: var(--control);
       background: #252525;
     }
-    .watchlist {
-      gap: 6px;
-      padding: 6px 8px;
-    }
-    .watchlist label.file-btn,
-    .watchlist button {
-      min-height: 32px;
-      padding: 3px 9px;
-      font-size: 12px;
-    }
     button.scan {
       grid-template-columns: 1fr minmax(88px, 32%);
       padding: 6px 10px;
       font-size: 12px;
     }
     th, td { padding: 8px 10px; }
-    button, label.file-btn, .add-ticker input,
+    button,
     #order-symbol, #order-price, #order-shares,
     #quick-order button, #quick-order input,
     .pager button, .cancel-order,
@@ -930,14 +994,24 @@
       font-size: 16px;
     }
     .menu > button { height: 42px; }
-    .menu-list button {
+    .scans-add > button {
+      width: 42px;
+      min-width: 42px;
+      height: 42px;
+      min-height: 42px;
+      font-size: 22px;
+    }
+    .scans-add .add-ticker-row input,
+    .scans-add .add-ticker-row button {
+      height: 42px;
+      min-height: 42px;
+      font-size: 16px;
+    }
+    .menu-list button,
+    .scans-add .menu-action {
       min-height: 46px;
       font-size: 15px;
       touch-action: manipulation;
-    }
-    .watchlist label.file-btn, .watchlist button {
-      min-height: 32px;
-      font-size: 12px;
     }
     .ma-vis, .ma-type, .ma input {
       min-height: 28px;
@@ -958,7 +1032,6 @@
       font-size: 10px;
     }
     #mobile-tabs button,
-    label.file-btn,
     button {
       transition: none;
     }
@@ -991,16 +1064,29 @@
       <div class="tab-pane" id="tab-scans" data-tab="0">
         <section class="box" id="scans">
           <div class="scans-head">
-            <span>Top Scans ▾</span>
+            <button type="button" id="scan-toggle" aria-expanded="false" aria-controls="scan-rows" title="Show or hide scans">
+              <span>Top Scans</span>
+              <span class="scan-arrow" id="scan-arrow">▸</span>
+              <span id="scan-current">· my universe</span>
+            </button>
             <button type="button" id="scan-clear" hidden>Show all</button>
+            <div class="menu scans-add">
+              <button type="button" id="scan-add" aria-haspopup="menu" aria-expanded="false" title="Add ticker or import file">+</button>
+              <ul id="scan-add-menu" class="menu-list" role="menu" hidden>
+                <li><button type="button" class="menu-action" data-scan-add="ticker" role="menuitem">Add ticker</button></li>
+                <li><button type="button" class="menu-action" data-scan-add="import" role="menuitem">Import file</button></li>
+                <li>
+                  <form id="scan-add-form" class="add-ticker-row" autocomplete="off">
+                    <input id="scan-add-symbol" type="text" maxlength="12" placeholder="Ticker" spellcheck="false" aria-label="Ticker">
+                    <button type="submit">Add</button>
+                  </form>
+                </li>
+                <li><span id="scan-add-note" class="watch-note"></span></li>
+              </ul>
+              <input id="scan-import-file" type="file" accept=".txt,.csv,text/plain,text/csv" hidden aria-label="Import ticker file">
+            </div>
           </div>
-          <div class="watchlist">
-            <label class="file-btn">Upload<input id="watchlist-file" type="file" accept=".txt,.csv,text/plain,text/csv" aria-label="Watchlist file"></label>
-            <button type="button" id="watchlist-replace" title="Replace the universe with this file">Replace</button>
-            <button type="button" id="watchlist-merge" title="Add this file to the universe">Merge</button>
-            <span id="watchlist-note" class="watch-note"></span>
-          </div>
-          <div id="scan-rows"></div>
+          <div id="scan-rows" hidden></div>
         </section>
         <section class="box" id="table-panel">
           <div class="table-wrap">
@@ -1012,11 +1098,6 @@
           <div id="pager" class="pager" hidden></div>
           <p id="ticker-peek" class="ticker-peek">Tap a ticker to load its chart. Long-press for price.</p>
         </section>
-        <form id="add-ticker" class="box add-ticker">
-          <input id="add-symbol" type="text" maxlength="12" placeholder="Add ticker" autocomplete="off" spellcheck="false" aria-label="Add ticker">
-          <button type="submit">Add</button>
-          <span id="add-note" class="watch-note"></span>
-        </form>
       </div>
       <div class="tab-pane" id="tab-charts" data-tab="1">
         <section class="box chart-box">
@@ -1238,6 +1319,7 @@ const state = {
   theme: localStorage.getItem("screener.theme") || "light",
   bw: localStorage.getItem("screener.bw") === "1",
   scan: null,
+  scansOpen: localStorage.getItem("screener.scansOpen") === "1",
   mas: loadMas(),
   data: null,
   chartBars: null,
@@ -1265,9 +1347,39 @@ const fmtRatio = (v) => (v == null ? "—" : v.toFixed(2));
 const fmtPct = (v) => (v == null ? "—" : (v > 0 ? "+" : "") + v.toFixed(2) + "%");
 const signClass = (v) => (v == null || v === 0 ? "" : v > 0 ? "pos" : "neg");
 
+function scanLabel(key) {
+  const found = SCANS.find(([scanKey]) => scanKey === key);
+  return found ? found[1] : "my universe";
+}
+
+function shortScanLabel(key) {
+  if (!key) return "my universe";
+  const label = scanLabel(key);
+  if (key === "topd_moved_up_since_open") return "topd";
+  if (key === "positive_since_close") return "+ve since close";
+  if (key === "moved_up_since_open") return "moved up since open";
+  if (key === "gapped_up") return "gapped-up";
+  return label;
+}
+
+function renderScanHeader() {
+  const open = state.scansOpen;
+  $("scan-rows").hidden = !open;
+  $("scan-toggle").setAttribute("aria-expanded", String(open));
+  $("scan-arrow").textContent = open ? "▾" : "▸";
+  $("scan-current").textContent = "· " + shortScanLabel(state.scan);
+  $("scan-clear").hidden = !state.scan;
+}
+
+function setScansOpen(open) {
+  state.scansOpen = !!open;
+  localStorage.setItem("screener.scansOpen", state.scansOpen ? "1" : "0");
+  renderScanHeader();
+}
+
 function renderScans(summary) {
   const total = summary.universe_count || 0;
-  $("scan-clear").hidden = !state.scan;
+  renderScanHeader();
   $("scan-rows").innerHTML = SCANS.map(([key, label, isTotal]) => {
     const count = summary[key] ?? 0;
     const width = total ? (count / total) * 100 : 0;
@@ -1283,9 +1395,18 @@ function setScan(key) {
   const next = key && state.scan !== key ? key : null;
   if (next !== state.scan) state.page = 1;
   state.scan = next;
-  if (!state.data) return;
+  if (!state.data) {
+    renderScanHeader();
+    return;
+  }
   renderScans(state.data.summary);
   renderTable();
+}
+
+function pinnedForCurrentScan() {
+  if (!state.scan || !state.data) return new Set();
+  const pins = (state.data.summary && state.data.summary.scan_additions) || {};
+  return new Set(pins[state.scan] || []);
 }
 
 function renderHead() {
@@ -1349,15 +1470,21 @@ function renderTable() {
   const { stocks, meta } = state.data;
   const hotRvol = meta.thresholds.topd_min_rvol;
   const page = pageOf(stocks);
-  $("rows").innerHTML = page.rows.map((s) => `
+  const pinned = pinnedForCurrentScan();
+  $("rows").innerHTML = page.rows.map((s) => {
+    const unpin = pinned.has(s.symbol)
+      ? `<button type="button" class="unpin" data-unpin="${s.symbol}" title="Remove from this scan" aria-label="Remove ${s.symbol} from this scan">×</button>`
+      : "";
+    return `
     <tr data-symbol="${s.symbol}" class="${s.symbol === state.selected ? "selected" : ""}">
-      <td class="sym">${s.symbol}</td>
+      <td class="sym">${s.symbol}${unpin}</td>
       <td${s.extended_hours ? ` class="ext" title="Extended-hours trade · regular close ${fmtPrice(s.regular_price)}"` : ""}>${fmtPrice(s.price)}</td>
       <td class="${signClass(s.pct_from_open)}">${fmtPct(s.pct_from_open)}</td>
       <td class="${signClass(s.pct_from_close)}">${fmtPct(s.pct_from_close)}</td>
       <td>${fmtVolume(s.volume)}</td>
       <td class="${s.rvol != null && s.rvol >= hotRvol ? "hot" : ""}">${fmtRatio(s.rvol)}</td>
-    </tr>`).join("");
+    </tr>`;
+  }).join("");
   renderPager(page.pages);
 }
 
@@ -1428,49 +1555,102 @@ async function poll() {
   }
 }
 
-async function postUniverse(url, body, noteId) {
+function closeScanAddMenu() {
+  const menu = $("scan-add-menu");
+  if (!menu) return;
+  menu.hidden = true;
+  $("scan-add").setAttribute("aria-expanded", "false");
+  $("scan-add-form").classList.remove("open");
+  $("scan-add-note").textContent = "";
+}
+
+async function postScanAdditions(body, noteId) {
   const note = $(noteId);
-  note.textContent = "Saving…";
+  if (note) note.textContent = "Saving…";
   try {
-    const res = await fetch(url, {
+    const res = await fetch("/api/scan-additions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      note.textContent = typeof data.detail === "string" ? data.detail : "Could not update the watchlist";
+      if (note) note.textContent = typeof data.detail === "string" ? data.detail : "Could not add tickers";
       return false;
     }
-    note.textContent = data.count + (data.count === 1 ? " ticker" : " tickers");
+    if (note) note.textContent = data.count + (data.count === 1 ? " ticker" : " tickers");
     await loadScreener();
     return true;
   } catch (err) {
-    note.textContent = "Could not update the watchlist";
+    if (note) note.textContent = "Could not add tickers";
     return false;
   }
 }
 
-async function sendWatchlist(mode) {
-  const file = $("watchlist-file").files[0];
-  if (!file) {
-    $("watchlist-note").textContent = "Choose a txt or csv file";
+async function removeScanPin(symbol) {
+  if (!state.scan || !symbol) return;
+  try {
+    const res = await fetch("/api/scan-additions/remove", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scan: state.scan, symbol }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      $("status").textContent = typeof data.detail === "string" ? data.detail : "Could not remove ticker";
+      return;
+    }
+    await loadScreener();
+  } catch (err) {
+    $("status").textContent = "Could not remove ticker";
+  }
+}
+
+$("scan-toggle").addEventListener("click", () => setScansOpen(!state.scansOpen));
+$("scan-add").addEventListener("click", (event) => {
+  event.stopPropagation();
+  const menu = $("scan-add-menu");
+  const open = menu.hidden;
+  closeMenus();
+  closeScanAddMenu();
+  if (!open) return;
+  menu.hidden = false;
+  $("scan-add").setAttribute("aria-expanded", "true");
+});
+$("scan-add-menu").addEventListener("click", (event) => {
+  event.stopPropagation();
+  const action = event.target.closest("[data-scan-add]");
+  if (!action) return;
+  if (action.dataset.scanAdd === "ticker") {
+    $("scan-add-form").classList.add("open");
+    $("scan-add-symbol").focus();
+    $("scan-add-note").textContent = "";
     return;
   }
-  const text = await file.text();
-  await postUniverse("/api/universe", { mode, text }, "watchlist-note");
-}
-$("watchlist-replace").addEventListener("click", () => sendWatchlist("replace"));
-$("watchlist-merge").addEventListener("click", () => sendWatchlist("merge"));
-$("watchlist-file").addEventListener("change", () => {
-  const file = $("watchlist-file").files[0];
-  $("watchlist-note").textContent = file ? file.name : "";
+  if (action.dataset.scanAdd === "import") {
+    $("scan-import-file").value = "";
+    $("scan-import-file").click();
+  }
 });
-$("add-ticker").addEventListener("submit", async (event) => {
+$("scan-add-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const symbol = $("add-symbol").value.trim();
+  const symbol = $("scan-add-symbol").value.trim();
   if (!symbol) return;
-  if (await postUniverse("/api/universe/symbol", { symbol }, "add-note")) $("add-symbol").value = "";
+  if (await postScanAdditions({ scan: state.scan || "", symbol }, "scan-add-note")) {
+    $("scan-add-symbol").value = "";
+    closeScanAddMenu();
+  }
+});
+$("scan-import-file").addEventListener("change", async () => {
+  const file = $("scan-import-file").files[0];
+  if (!file) return;
+  const text = await file.text();
+  // File dialog can dismiss the menu; reopen so the note is visible on errors.
+  $("scan-add-menu").hidden = false;
+  $("scan-add").setAttribute("aria-expanded", "true");
+  if (await postScanAdditions({ scan: state.scan || "", text }, "scan-add-note")) {
+    closeScanAddMenu();
+  }
 });
 
 $("head").addEventListener("click", (e) => {
@@ -1580,6 +1760,12 @@ function closeChart() {
 let pressTimer = 0;
 let longPressed = false;
 $("rows").addEventListener("click", (event) => {
+  const unpin = event.target.closest("button.unpin");
+  if (unpin) {
+    event.preventDefault();
+    removeScanPin(unpin.dataset.unpin);
+    return;
+  }
   const tr = event.target.closest("tr");
   if (!tr) return;
   if (longPressed) {
@@ -2040,6 +2226,7 @@ function closeMenus() {
     $(id).hidden = true;
     $(id === "order-type-menu" ? "order-type" : "order-tif").setAttribute("aria-expanded", "false");
   }
+  closeScanAddMenu();
 }
 
 function renderOrderMenus() {

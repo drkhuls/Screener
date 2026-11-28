@@ -5,5 +5,6 @@ __pycache__/
 token.json
 token-trade.json
 managed_trades.json
+scan_additions.json
 .env
 .DS_Store

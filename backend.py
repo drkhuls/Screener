@@ -45,6 +45,7 @@ log = logging.getLogger("screener")
 
 CONFIG_PATH = HERE / "config.json"
 UNIVERSE_PATH = Path(os.environ.get("SCREENER_UNIVERSE", HERE / "universe.json"))
+SCAN_ADDITIONS_PATH = Path(os.environ.get("SCREENER_SCAN_ADDITIONS", HERE / "scan_additions.json"))
 SESSION_OPEN, SESSION_CLOSE = dtime(9, 30), dtime(16, 0)
 
 
@@ -317,17 +318,26 @@ class Screener:
         rows = self.rows()
         excluded = set(self.config.get("exclude_groups_from_breadth") or [])
         counted = [row for row in rows if row["group"] not in excluded]
+        pins = _load_scan_additions()
+        members = metrics.union_scan_pins(
+            metrics.scan_members(
+                counted,
+                self.config["topd_min_pct_from_open"],
+                self.config["topd_min_rvol"],
+            ),
+            pins,
+            (row["symbol"] for row in counted),
+        )
         summary = metrics.breadth_summary(
             counted,
             len(counted),
             self.config["topd_min_pct_from_open"],
             self.config["topd_min_rvol"],
         )
-        summary["scans"] = metrics.scan_members(
-            counted,
-            self.config["topd_min_pct_from_open"],
-            self.config["topd_min_rvol"],
-        )
+        for key in metrics.SCAN_KEYS:
+            summary[key] = len(members[key])
+        summary["scans"] = members
+        summary["scan_additions"] = pins
         now = self.clock()
         return {
             "summary": summary,
@@ -428,12 +438,16 @@ def screener_data() -> dict[str, Any]:
     return screener.snapshot()
 
 
-class UniverseUpdate(BaseModel):
-    mode: str = "merge"
+class ScanAdditionUpdate(BaseModel):
+    """Add one symbol and/or import file text. Empty ``scan`` adds to the universe only."""
+
+    scan: str = ""
+    symbol: str = ""
     text: str = ""
 
 
-class SymbolUpdate(BaseModel):
+class ScanAdditionRemove(BaseModel):
+    scan: str = ""
     symbol: str = ""
 
 
@@ -456,24 +470,90 @@ def _write_universe(document: dict[str, Any]) -> dict[str, Any]:
     return {"symbols": list(screener.universe), "count": len(screener.universe)}
 
 
-@app.post("/api/universe")
-def update_universe(body: UniverseUpdate) -> dict[str, Any]:
-    """Replace or merge a txt/csv watchlist into universe.json. Groups are kept when the file has them."""
+def _load_scan_additions() -> dict[str, list[str]]:
     try:
-        document = watchlist.apply_watchlist(_read_universe(), body.text, body.mode)
+        raw = json.loads(SCAN_ADDITIONS_PATH.read_text())
+    except FileNotFoundError:
+        return {}
+    except json.JSONDecodeError as exc:
+        raise HTTPException(400, "scan_additions.json is not valid JSON") from exc
+    try:
+        return watchlist.read_scan_additions(raw)
     except watchlist.WatchlistError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+def _write_scan_additions(document: dict[str, list[str]]) -> dict[str, list[str]]:
+    temporary = SCAN_ADDITIONS_PATH.with_name(SCAN_ADDITIONS_PATH.name + ".tmp")
+    temporary.write_text(watchlist.dump_scan_additions(document))
+    os.replace(temporary, SCAN_ADDITIONS_PATH)
+    return watchlist.read_scan_additions(document)
+
+
+def _normalize_scan_key(scan: str) -> str | None:
+    key = (scan or "").strip()
+    if not key or key in ("universe_count", "universe", "my_universe"):
+        return None
+    if key not in metrics.SCAN_KEYS:
+        raise HTTPException(400, "Choose a scan")
+    return key
+
+
+def _add_symbols_to_universe(symbols: list[str]) -> dict[str, Any]:
+    document = _read_universe()
+    for symbol in symbols:
+        document = watchlist.add_symbol(document, symbol)
     return _write_universe(document)
 
 
-@app.post("/api/universe/symbol")
-def add_universe_symbol(body: SymbolUpdate) -> dict[str, Any]:
-    """Add one ticker. An existing symbol stays in its group."""
+@app.post("/api/scan-additions")
+def add_scan_additions(body: ScanAdditionUpdate) -> dict[str, Any]:
+    """Add a ticker or import symbols into the selected scan (or the universe when none)."""
+    scan = _normalize_scan_key(body.scan)
     try:
-        document = watchlist.add_symbol(_read_universe(), body.symbol)
+        symbols: list[str] = []
+        if (body.symbol or "").strip():
+            cleaned = watchlist.clean_symbol(body.symbol)
+            if not cleaned:
+                raise watchlist.WatchlistError("Enter a stock or ETF ticker")
+            symbols.append(cleaned)
+        if (body.text or "").strip():
+            symbols.extend(watchlist.symbols_from_text(body.text))
+        # de-dupe while keeping order
+        seen: set[str] = set()
+        unique: list[str] = []
+        for symbol in symbols:
+            if symbol not in seen:
+                unique.append(symbol)
+                seen.add(symbol)
+        if not unique:
+            raise watchlist.WatchlistError("No tickers found")
+        universe = _add_symbols_to_universe(unique)
+        pins = _load_scan_additions()
+        if scan:
+            pins = _write_scan_additions(watchlist.pin_symbols(pins, scan, unique))
+        return {
+            "symbols": unique,
+            "count": len(unique),
+            "scan": scan,
+            "universe_count": universe["count"],
+            "scan_additions": pins,
+        }
     except watchlist.WatchlistError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return _write_universe(document)
+
+
+@app.post("/api/scan-additions/remove")
+def remove_scan_addition(body: ScanAdditionRemove) -> dict[str, Any]:
+    """Drop a user pin from a scan. Does not rewrite universe.json."""
+    scan = _normalize_scan_key(body.scan)
+    if not scan:
+        raise HTTPException(400, "Choose a scan")
+    try:
+        pins = _write_scan_additions(watchlist.unpin_symbol(_load_scan_additions(), scan, body.symbol))
+    except watchlist.WatchlistError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"scan": scan, "symbol": watchlist.clean_symbol(body.symbol), "scan_additions": pins}
 
 
 class PreviewRequest(BaseModel):

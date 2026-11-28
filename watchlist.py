@@ -8,6 +8,8 @@ import json
 import re
 from typing import Any
 
+import metrics
+
 # Stocks and ETFs. One leading letter, then letters, digits, dots, or hyphens (BRK.B, BF-B).
 SYMBOL = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
 MAX_SYMBOLS = 2000
@@ -113,6 +115,92 @@ def add_symbol(document: dict[str, Any], symbol: str) -> dict[str, Any]:
     base = read_document(document)
     if cleaned not in _members(base):
         base["tickers"].append(cleaned)
+    return base
+
+
+def symbols_from_text(text: str) -> list[str]:
+    """Flat unique tickers from file text. Group columns are ignored; only symbols are kept."""
+    return [symbol for symbol, _group in parse_watchlist(text)]
+
+
+def clean_symbol(symbol: str) -> str:
+    """Public wrapper: uppercase stock/ETF ticker, or empty when invalid."""
+    return _clean_symbol(symbol)
+
+
+def read_scan_additions(raw: Any) -> dict[str, list[str]]:
+    """Normalize scan_additions.json. Missing/empty → {}. Unknown keys are dropped."""
+    if raw is None:
+        return {}
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return {}
+        try:
+            raw = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise WatchlistError("scan_additions.json is not valid JSON") from exc
+    if not isinstance(raw, dict):
+        raise WatchlistError("scan_additions.json must be an object")
+    out: dict[str, list[str]] = {}
+    for key in metrics.SCAN_KEYS:
+        kept: list[str] = []
+        for item in raw.get(key) or []:
+            symbol = _clean_symbol(item)
+            if symbol and symbol not in kept:
+                kept.append(symbol)
+        if kept:
+            out[key] = kept
+    return out
+
+
+def dump_scan_additions(document: dict[str, list[str]]) -> str:
+    """Pretty JSON. Empty scan lists are dropped."""
+    cleaned = {}
+    for key in metrics.SCAN_KEYS:
+        symbols = [s for s in (document.get(key) or []) if _clean_symbol(s)]
+        # de-dupe while keeping order
+        kept: list[str] = []
+        for symbol in symbols:
+            symbol = _clean_symbol(symbol)
+            if symbol and symbol not in kept:
+                kept.append(symbol)
+        if kept:
+            cleaned[key] = kept
+    return json.dumps(cleaned, indent=2) + "\n"
+
+
+def pin_symbols(document: dict[str, list[str]], scan: str, symbols: list[str]) -> dict[str, list[str]]:
+    """Append symbols to one scan's pin list. Duplicates are skipped."""
+    if scan not in metrics.SCAN_KEYS:
+        raise WatchlistError("Choose a scan")
+    if not symbols:
+        raise WatchlistError("No tickers found")
+    base = {key: list(vals) for key, vals in read_scan_additions(document).items()}
+    existing = list(base.get(scan) or [])
+    seen = set(existing)
+    for item in symbols:
+        symbol = _clean_symbol(item)
+        if not symbol or not SYMBOL.fullmatch(symbol):
+            raise WatchlistError("Enter a stock or ETF ticker")
+        if symbol not in seen:
+            existing.append(symbol)
+            seen.add(symbol)
+    base[scan] = existing
+    return base
+
+
+def unpin_symbol(document: dict[str, list[str]], scan: str, symbol: str) -> dict[str, list[str]]:
+    """Remove one pinned ticker from a scan. Missing pins are a no-op."""
+    if scan not in metrics.SCAN_KEYS:
+        raise WatchlistError("Choose a scan")
+    cleaned = _clean_symbol(symbol)
+    if not cleaned or not SYMBOL.fullmatch(cleaned):
+        raise WatchlistError("Enter a stock or ETF ticker")
+    base = {key: list(vals) for key, vals in read_scan_additions(document).items()}
+    base[scan] = [item for item in (base.get(scan) or []) if item != cleaned]
+    if not base[scan]:
+        base.pop(scan, None)
     return base
 
 

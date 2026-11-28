@@ -2,8 +2,8 @@
 
 Live breadth monitor, screener, and daily chart for a custom ticker universe, on the Charles Schwab Trader API.
 
-- **Top Scans**: my universe, gapped-up, +ve since last close, moved up since open, and topd moved up since open. Each bar is count / universe. Click a scan to filter the table to those tickers; click it again, click my universe, or Show all to clear.
-- **Watchlist**: upload a txt or csv and Replace or Merge it into `universe.json`. A `ticker,group` header keeps groups; a flat symbol list is enough. The box under the table adds one ticker.
+- **Top Scans**: my universe, gapped-up, +ve since last close, moved up since open, and topd moved up since open. Each bar is count / universe. The list is collapsed under the Top Scans header (click the label/arrow to expand). Click a scan to filter the table to those tickers; click it again, click my universe, or Show all to clear. The header keeps showing the active scan when collapsed.
+- **Add / import**: the **+** on the Top Scans row opens Add ticker or Import file (txt/csv). Symbols go into the currently selected scan as pins (and into `universe.json` if new). With no scan selected they only join the universe. Pins live in `scan_additions.json` (override with `SCREENER_SCAN_ADDITIONS`) and stay in that scan even when they no longer meet the rule. A small **×** on a pinned row removes the pin.
 - **Table**: Ticker, Price, % From Open, % Day, Volume, 20D RVOL. Twenty tickers per page, with page numbers when a scan or the universe has more. Click a header once for descending, again for ascending. The sort, the scan filter, and the charted ticker survive a page change.
 - **Order entry**: a row under the table. Buy or Sell, order type (Market, Limit, Stop), time in force, shares (default 100, step 10), and a ticker. Review opens the details page. Send is the only step that can reach Schwab.
 - **Refresh**: every 5 seconds during 9:30–16:00 ET on trading days; every 5 minutes otherwise (pre-market, after hours, weekends, holidays), so extended-hours prices still show up. The header badge shows the session and the current cadence.
@@ -68,6 +68,8 @@ The VPS answers on plain HTTP, so the header is not safe in transit by itself. F
 ## Tickers
 
 Edit `universe.json`. Groups are labels shown next to each ticker; the screener uses one flat list with duplicates removed. You can also put symbols in `"tickers"`, or replace the whole file with a plain JSON list. The server picks up changes within 5 seconds and loads history for new tickers. Quotes are requested in chunks of `quote_chunk_size` (100), so lists over 100 work.
+
+User-added scan pins are stored in `scan_additions.json` next to the app (or the path in `SCREENER_SCAN_ADDITIONS`). Shape: `{ "gapped_up": ["AAPL"], "topd_moved_up_since_open": ["TSLA"] }`. A missing file means no pins. Pins are unioned into scan membership and counts; new symbols are also appended to `universe.json` so quotes and charts work.
 
 ## Settings (`config.json`)
 

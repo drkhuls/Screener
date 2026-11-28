@@ -8,12 +8,32 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 import backend  # noqa: E402
+import metrics  # noqa: E402
 import watchlist  # noqa: E402
 
 CURRENT = {
     "groups": {"Indexes": ["SPY", "QQQ"], "Focus": ["NVDA"]},
     "tickers": ["AMD"],
 }
+
+
+def test_parse_watchlist_accepts_comma_space_newline_header_and_junk():
+    assert [s for s, _ in watchlist.parse_watchlist("aapl, mu  tsla\nSPY\n")] == [
+        "AAPL",
+        "MU",
+        "TSLA",
+        "SPY",
+    ]
+    assert watchlist.symbols_from_text("aapl\n# skip\nmu, tsla\nnot-a-ticker!!!\nSPY\n") == [
+        "AAPL",
+        "MU",
+        "TSLA",
+        "SPY",
+    ]
+    header = watchlist.symbols_from_text("ticker,group\nAMD,Focus\nTSLA,Focus\nAAPL,\n")
+    assert header == ["AMD", "TSLA", "AAPL"]
+    with pytest.raises(watchlist.WatchlistError):
+        watchlist.parse_watchlist("   \n# nothing\n")
 
 
 def test_flat_list_replaces_and_merge_keeps_existing_groups():
@@ -56,6 +76,34 @@ def test_dump_round_trip_drops_empty_groups():
     assert watchlist.read_document(text)["groups"] == {"Focus": ["NVDA"]}
 
 
+def test_pin_and_unpin_symbols_round_trip():
+    pins = watchlist.pin_symbols({}, "gapped_up", ["aapl", "TSLA"])
+    assert pins == {"gapped_up": ["AAPL", "TSLA"]}
+    again = watchlist.pin_symbols(pins, "gapped_up", ["AAPL", "MU"])
+    assert again["gapped_up"] == ["AAPL", "TSLA", "MU"]
+    removed = watchlist.unpin_symbol(again, "gapped_up", "tsla")
+    assert removed["gapped_up"] == ["AAPL", "MU"]
+    empty = watchlist.unpin_symbol(removed, "gapped_up", "AAPL")
+    empty = watchlist.unpin_symbol(empty, "gapped_up", "MU")
+    assert empty == {}
+    with pytest.raises(watchlist.WatchlistError):
+        watchlist.pin_symbols({}, "not_a_scan", ["AAPL"])
+    with pytest.raises(watchlist.WatchlistError):
+        watchlist.pin_symbols({}, "gapped_up", ["/ES"])
+
+
+def test_union_scan_pins_extends_membership_and_counts():
+    rows = [
+        {"symbol": "AAA", "price": 102, "open": 100, "prev_close": 99, "pct_from_open": 2.0, "rvol": 1.2},
+        {"symbol": "BBB", "price": 98, "open": 101, "prev_close": 100, "pct_from_open": -2.97, "rvol": 3.0},
+        {"symbol": "PIN", "price": 50, "open": 51, "prev_close": 52, "pct_from_open": -2.0, "rvol": 0.5},
+    ]
+    members = metrics.scan_members(rows)
+    assert "PIN" not in members["gapped_up"]
+    unioned = metrics.union_scan_pins(members, {"gapped_up": ["PIN", "AAA", "ZZZ"]}, [r["symbol"] for r in rows])
+    assert unioned["gapped_up"] == ["AAA", "BBB", "PIN"]
+
+
 @pytest.fixture
 def demo_client(monkeypatch):
     monkeypatch.setenv("SCREENER_MODE", "demo")
@@ -63,11 +111,16 @@ def demo_client(monkeypatch):
         yield client
 
 
-def test_page_has_upload_scan_filter_and_chart_controls(demo_client):
+def test_page_has_scan_add_menu_not_upload_controls(demo_client):
     html = demo_client.get("/").text
-    assert 'id="watchlist-file"' in html and 'id="watchlist-replace"' in html and 'id="watchlist-merge"' in html
-    assert 'id="add-symbol"' in html and 'id="add-ticker"' in html
+    assert 'id="watchlist-file"' not in html
+    assert 'id="watchlist-replace"' not in html
+    assert 'id="watchlist-merge"' not in html
+    assert 'id="add-ticker"' not in html
+    assert 'id="scan-add"' in html and 'id="scan-add-menu"' in html
+    assert 'id="scan-toggle"' in html and 'id="scan-rows"' in html
     assert 'id="scan-clear"' in html and "Show all" in html
+    assert "screener.scansOpen" in html
     assert 'id="bw"' in html and ">B&amp;W<" in html
     assert ">Dark mode<" in html and "Dark chart" not in html
     assert 'class="ma-type"' in html and "Show or hide" in html
@@ -78,38 +131,75 @@ def test_page_has_upload_scan_filter_and_chart_controls(demo_client):
     assert "Paced RVOL" not in html and "rvol_pace" not in html
 
 
-def test_upload_replaces_or_merges_and_add_keeps_groups(demo_client, tmp_path, monkeypatch):
-    path = tmp_path / "universe.json"
-    path.write_text(json.dumps({"groups": {"Indexes": ["SPY"]}, "tickers": []}))
-    original = backend.UNIVERSE_PATH
+def test_scan_additions_pin_persist_and_universe_add(demo_client, tmp_path, monkeypatch):
+    universe = tmp_path / "universe.json"
+    additions = tmp_path / "scan_additions.json"
+    universe.write_text(json.dumps({"groups": {"Indexes": ["SPY"]}, "tickers": ["AMD"]}))
+    original_universe = backend.UNIVERSE_PATH
+    original_additions = backend.SCAN_ADDITIONS_PATH
     screener = backend.screener
-    monkeypatch.setattr(backend, "UNIVERSE_PATH", path)
+    monkeypatch.setattr(backend, "UNIVERSE_PATH", universe)
+    monkeypatch.setattr(backend, "SCAN_ADDITIONS_PATH", additions)
     screener.universe_mtime = 0
     screener.reload_universe()
     try:
-        replaced = demo_client.post(
-            "/api/universe",
-            json={"mode": "replace", "text": "ticker,group\nAMD,Focus\nTSLA,Focus\nAAPL\n"},
+        pinned = demo_client.post(
+            "/api/scan-additions",
+            json={"scan": "gapped_up", "symbol": "mu"},
         )
-        assert replaced.status_code == 200
-        assert replaced.json()["symbols"] == ["AMD", "TSLA", "AAPL"]
-        saved = json.loads(path.read_text())
-        assert saved["groups"] == {"Focus": ["AMD", "TSLA"]}
-        assert saved["tickers"] == ["AAPL"]
+        assert pinned.status_code == 200
+        body = pinned.json()
+        assert body["symbols"] == ["MU"]
+        assert body["scan"] == "gapped_up"
+        assert body["universe_count"] >= 3
+        assert "MU" in screener.universe
+        assert json.loads(additions.read_text()) == {"gapped_up": ["MU"]}
 
-        merged = demo_client.post("/api/universe", json={"mode": "merge", "text": "NVDA\nAMD\n"})
-        assert merged.status_code == 200
-        saved = json.loads(path.read_text())
-        assert saved["groups"]["Focus"] == ["AMD", "TSLA"]
-        assert saved["tickers"] == ["AAPL", "NVDA"]
+        imported = demo_client.post(
+            "/api/scan-additions",
+            json={"scan": "topd_moved_up_since_open", "text": "tsla, aapl\n# skip\n!!!\n12345\n"},
+        )
+        assert imported.status_code == 200
+        assert imported.json()["symbols"] == ["TSLA", "AAPL"]
+        assert json.loads(additions.read_text())["topd_moved_up_since_open"] == ["TSLA", "AAPL"]
 
-        added = demo_client.post("/api/universe/symbol", json={"symbol": "mu"})
-        assert added.status_code == 200 and "MU" in added.json()["symbols"]
-        assert json.loads(path.read_text())["groups"]["Focus"] == ["AMD", "TSLA"]
-        bad = demo_client.post("/api/universe/symbol", json={"symbol": "/ES"})
+        data = demo_client.get("/api/screener-data").json()
+        assert "MU" in data["summary"]["scans"]["gapped_up"]
+        assert data["summary"]["scan_additions"]["gapped_up"] == ["MU"]
+        assert data["summary"]["gapped_up"] == len(data["summary"]["scans"]["gapped_up"])
+
+        # No scan selected → universe only; pins file unchanged.
+        before_pins = json.loads(additions.read_text())
+        fresh = demo_client.post("/api/scan-additions", json={"scan": "", "symbol": "ibm"})
+        assert fresh.status_code == 200
+        assert fresh.json()["scan"] is None
+        assert "IBM" in screener.universe
+        assert any(row["symbol"] == "IBM" for row in demo_client.get("/api/screener-data").json()["stocks"])
+        assert json.loads(additions.read_text()) == before_pins
+
+        bad = demo_client.post("/api/scan-additions", json={"scan": "gapped_up", "symbol": "/ES"})
         assert bad.status_code == 400 and "ticker" in bad.json()["detail"].lower()
-        assert "/ES" not in path.read_text()
+
+        empty = demo_client.post("/api/scan-additions", json={"scan": "gapped_up", "text": "# none\n"})
+        assert empty.status_code == 400
+
+        removed = demo_client.post(
+            "/api/scan-additions/remove",
+            json={"scan": "gapped_up", "symbol": "mu"},
+        )
+        assert removed.status_code == 200
+        assert "gapped_up" not in json.loads(additions.read_text())
+        # Universe entry stays.
+        assert "MU" in screener.universe
     finally:
-        backend.UNIVERSE_PATH = original
+        backend.UNIVERSE_PATH = original_universe
+        backend.SCAN_ADDITIONS_PATH = original_additions
         screener.universe_mtime = 0
         screener.reload_universe()
+
+
+def test_old_universe_replace_endpoint_is_gone(demo_client):
+    res = demo_client.post("/api/universe", json={"mode": "replace", "text": "AAPL\n"})
+    assert res.status_code == 404
+    res = demo_client.post("/api/universe/symbol", json={"symbol": "AAPL"})
+    assert res.status_code == 404

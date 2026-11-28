@@ -137,6 +137,26 @@ def scan_members(
     return found
 
 
+def union_scan_pins(
+    members: dict[str, list[str]],
+    pins: dict[str, list[str]] | None,
+    allowed: Iterable[str] | None = None,
+) -> dict[str, list[str]]:
+    """Union user-pinned symbols into computed scan membership. Order: computed, then new pins."""
+    allowed_set = None if allowed is None else set(allowed)
+    out = {key: list(members.get(key) or []) for key in SCAN_KEYS}
+    for key in SCAN_KEYS:
+        seen = set(out[key])
+        for symbol in (pins or {}).get(key) or []:
+            if not symbol or symbol in seen:
+                continue
+            if allowed_set is not None and symbol not in allowed_set:
+                continue
+            out[key].append(symbol)
+            seen.add(symbol)
+    return out
+
+
 def breadth_summary(
     rows: Iterable[dict[str, Any]],
     universe_count: int,
