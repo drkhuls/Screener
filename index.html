@@ -428,12 +428,24 @@
   .pager {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 4px;
     align-items: center;
-    padding: 8px 10px;
+    justify-content: flex-end;
+    padding: 4px 10px;
     border-top: 1px solid var(--line);
+    min-height: 0;
   }
   .pager[hidden] { display: none; }
+  .pager button {
+    min-height: 26px;
+    height: 26px;
+    min-width: 26px;
+    padding: 0 8px;
+    font-size: 11px;
+    font-weight: 650;
+    line-height: 1;
+    border-radius: 5px;
+  }
 
   /* Order entry */
   #order-entry, #quick-order, #managed-trades, #open-orders { flex: 0 0 auto; }
@@ -1004,10 +1016,22 @@
     button,
     #order-symbol, #order-price, #order-shares,
     #quick-order button, #quick-order input,
-    .pager button, .cancel-order,
+    .cancel-order,
     .menu > button {
       min-height: 42px;
       font-size: 16px;
+    }
+    .pager {
+      justify-content: center;
+      padding: 4px 8px;
+      gap: 4px;
+    }
+    .pager button {
+      min-height: 30px;
+      height: 30px;
+      min-width: 30px;
+      padding: 0 9px;
+      font-size: 12px;
     }
     .menu > button { height: 42px; }
     #tab-scans #scans {
