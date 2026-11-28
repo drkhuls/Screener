@@ -139,7 +139,9 @@ def test_review_does_not_place_and_send_is_the_only_schwab_call(monkeypatch):
         assert 'id="mobile-tabs"' in html and 'id="tab-scans"' in html and 'id="tab-charts"' in html and 'id="tab-orders"' in html
         assert html.index('id="tab-scans"') < html.index('id="chart"') < html.index('id="order-entry"')
         assert 'id="order-send"' in html and 'id="order-cancel"' in html
-        assert 'id="open-orders"' in html and 'id="chart-exit"' in html and "chart-btn" in html
+        assert 'id="open-orders"' in html and 'id="chart-exit"' in html
+        assert "chart-btn" not in html
+        assert "selectTicker" in html and "Tap a ticker to load its chart" in html
         assert "chartSwipeActive" in html and "chart-full" in html
         assert "EXTO" not in html and "GTC EXT" not in html and '["ext"' not in html
         preview = client.post("/api/orders/preview", json={"symbol": "NVDA", "shares": 100})

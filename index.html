@@ -271,15 +271,6 @@
   tbody tr:hover { background: #282828; }
   tbody tr.selected { background: var(--sel); }
   td.sym { font-weight: 650; }
-  td.sym small { color: var(--muted); font-weight: 400; margin-left: 6px; }
-  .chart-btn {
-    margin-left: 8px;
-    min-height: 26px;
-    padding: 3px 9px;
-    font-size: 11px;
-    border-radius: 999px;
-    vertical-align: middle;
-  }
   .pos { color: var(--up); }
   .neg { color: var(--down); }
   .hot { color: var(--gold); font-weight: 650; }
@@ -914,11 +905,6 @@
       border-color: var(--control);
       background: #252525;
     }
-    .chart-btn {
-      min-height: 32px;
-      padding: 3px 9px;
-      font-size: 11px;
-    }
     .watchlist {
       gap: 6px;
       padding: 6px 8px;
@@ -949,7 +935,6 @@
       font-size: 15px;
       touch-action: manipulation;
     }
-    .chart-btn,
     .watchlist label.file-btn, .watchlist button {
       min-height: 32px;
       font-size: 12px;
@@ -973,7 +958,6 @@
       font-size: 10px;
     }
     #mobile-tabs button,
-    .chart-btn,
     label.file-btn,
     button {
       transition: none;
@@ -1026,7 +1010,7 @@
             </table>
           </div>
           <div id="pager" class="pager" hidden></div>
-          <p id="ticker-peek" class="ticker-peek">Tap a ticker for price and percent change.</p>
+          <p id="ticker-peek" class="ticker-peek">Tap a ticker to load its chart. Long-press for price.</p>
         </section>
         <form id="add-ticker" class="box add-ticker">
           <input id="add-symbol" type="text" maxlength="12" placeholder="Add ticker" autocomplete="off" spellcheck="false" aria-label="Add ticker">
@@ -1367,7 +1351,7 @@ function renderTable() {
   const page = pageOf(stocks);
   $("rows").innerHTML = page.rows.map((s) => `
     <tr data-symbol="${s.symbol}" class="${s.symbol === state.selected ? "selected" : ""}">
-      <td class="sym">${s.symbol}${s.group ? `<small>${s.group}</small>` : ""}<button type="button" class="chart-btn">Chart</button></td>
+      <td class="sym">${s.symbol}</td>
       <td${s.extended_hours ? ` class="ext" title="Extended-hours trade · regular close ${fmtPrice(s.regular_price)}"` : ""}>${fmtPrice(s.price)}</td>
       <td class="${signClass(s.pct_from_open)}">${fmtPct(s.pct_from_open)}</td>
       <td class="${signClass(s.pct_from_close)}">${fmtPct(s.pct_from_close)}</td>
@@ -1531,6 +1515,13 @@ function showPeek(symbol) {
   peek.innerHTML = `<b>${stock.symbol}</b> ${fmtPrice(stock.price)} <span class="${signClass(stock.pct_from_close)}">${fmtPct(stock.pct_from_close)}</span>`;
 }
 
+function selectTicker(symbol) {
+  state.selected = symbol;
+  localStorage.setItem("screener.symbol", symbol);
+  renderTable();
+  loadChart(symbol);
+}
+
 function setMobileTab(index, { persist = true } = {}) {
   const tab = Math.max(0, Math.min(2, Number(index) || 0));
   state.mobileTab = tab;
@@ -1542,7 +1533,11 @@ function setMobileTab(index, { persist = true } = {}) {
     try { localStorage.setItem("screener.mobileTab", String(tab)); }
     catch (err) { /* storage can be blocked */ }
   }
-  if (tab === 1 && state.selected && chartUiReady) loadChart(state.selected);
+  // Skip reload when Scans already background-loaded this symbol (avoids Charts flash).
+  if (tab === 1 && state.selected && chartUiReady) {
+    const shown = $("chart-symbol").textContent;
+    if (shown !== state.selected || !state.chartBars) loadChart(state.selected);
+  }
   window.dispatchEvent(new Event("resize"));
 }
 
@@ -1574,22 +1569,6 @@ function enterChartFull() {
   restoreChartView();
 }
 
-function openChart(symbol) {
-  state.selected = symbol;
-  localStorage.setItem("screener.symbol", symbol);
-  renderTable();
-  if (isPhone()) {
-    document.body.classList.remove("chart-full");
-    $("chart-exit").hidden = true;
-    setChartInteractive(true);
-    setMobileTab(1);
-    loadChart(symbol);
-    return;
-  }
-  loadChart(symbol);
-  enterChartFull();
-}
-
 function closeChart() {
   document.body.classList.remove("chart-full");
   $("chart-exit").hidden = true;
@@ -1598,28 +1577,27 @@ function closeChart() {
   if (isPhone()) setMobileTab(1, { persist: false });
 }
 
+let pressTimer = 0;
+let longPressed = false;
 $("rows").addEventListener("click", (event) => {
   const tr = event.target.closest("tr");
   if (!tr) return;
-  if (event.target.closest(".chart-btn")) {
-    openChart(tr.dataset.symbol);
+  if (longPressed) {
+    longPressed = false;
     return;
   }
-  showPeek(tr.dataset.symbol);
-  if (isPhone()) {
-    loadChart(tr.dataset.symbol);
-    setMobileTab(1);
-  }
+  // Desktop: load in the side panel (no full screen). Phone: stay on Scans; chart is ready on Charts.
+  selectTicker(tr.dataset.symbol);
 });
-
-let pressTimer = 0;
 $("rows").addEventListener("touchstart", (event) => {
   const tr = event.target.closest("tr");
-  if (!tr || event.target.closest(".chart-btn") || event.touches.length !== 1) return;
+  if (!tr || event.touches.length !== 1) return;
+  longPressed = false;
   const symbol = tr.dataset.symbol;
   pressTimer = window.setTimeout(() => {
     pressTimer = 0;
-    openChart(symbol);
+    longPressed = true;
+    showPeek(symbol);
   }, 550);
 }, { passive: true });
 function clearPress() {
@@ -1945,16 +1923,8 @@ function stepChart(direction) {
   if (index < 0) index = 0;
   const next = (index + direction + list.length) % list.length;
   state.page = Math.floor(next / PAGE_SIZE) + 1;
-  const symbol = list[next].symbol;
-  state.selected = symbol;
-  localStorage.setItem("screener.symbol", symbol);
-  renderTable();
-  if (isPhone()) {
-    setMobileTab(1, { persist: false });
-    loadChart(symbol);
-    return;
-  }
-  openChart(symbol);
+  selectTicker(list[next].symbol);
+  if (isPhone()) setMobileTab(1, { persist: false });
 }
 
 function chartSwipeActive() {
