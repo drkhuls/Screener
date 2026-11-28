@@ -146,6 +146,8 @@ def test_review_does_not_place_and_send_is_the_only_schwab_call(monkeypatch):
         assert 'id="token-line"' in html and 'id="token-banner"' not in html and 'id="ticker-peek"' not in html
         assert "<h1>Screener</h1>" not in html
         assert "chartSwipeActive" in html and "chart-full" in html
+        assert "setupMobileSwipe" not in html and "tabs-track.dragging" not in html
+        assert "Prefer horizontal when it clearly leads" not in html
         assert "EXTO" not in html and "GTC EXT" not in html and '["ext"' not in html
         preview = client.post("/api/orders/preview", json={"symbol": "NVDA", "shares": 100})
         assert preview.status_code == 200

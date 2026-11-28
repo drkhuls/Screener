@@ -804,7 +804,7 @@
     }
   }
 
-  /* Phone: swipe tabs + compact chrome */
+  /* Phone: tap tabs + compact chrome */
   @media (max-width: 700px) {
     :root { --topbar-h: 24px; }
     body {
@@ -872,7 +872,7 @@
       min-width: 0;
       width: 100%;
       overflow: hidden;
-      touch-action: pan-y;
+      touch-action: auto;
       display: flex;
       flex-direction: column;
       position: relative;
@@ -888,7 +888,6 @@
       will-change: transform;
       align-items: stretch;
     }
-    #tabs-track.dragging { transition: none; }
     .tab-pane {
       flex: 0 0 33.333333%;
       width: 33.333333%;
@@ -899,7 +898,7 @@
       overflow: hidden;
       padding: 12px;
       gap: 10px;
-      touch-action: pan-y;
+      touch-action: auto;
       box-sizing: border-box;
     }
     #tab-scans, #tab-orders, #tab-charts {
@@ -1858,78 +1857,9 @@ $("mobile-tabs").addEventListener("click", (event) => {
   setMobileTab(button.dataset.tab);
 });
 
-(function setupMobileSwipe() {
-  const viewport = $("tabs-viewport");
-  const track = $("tabs-track");
-  let swipe = null;
-
-  viewport.addEventListener("touchstart", (event) => {
-    if (!isPhone() || event.touches.length !== 1) return;
-    if (document.body.classList.contains("chart-full")) return;
-    if (event.target.closest("input, textarea, select, button, .menu-list, #order-page, #chart")) return;
-    const touch = event.touches[0];
-    swipe = {
-      x: touch.clientX,
-      y: touch.clientY,
-      id: touch.identifier,
-      startTab: state.mobileTab,
-      axis: null,
-      dragged: false,
-    };
-  }, { passive: true });
-
-  viewport.addEventListener("touchmove", (event) => {
-    if (!swipe) return;
-    const touch = [...event.touches].find((item) => item.identifier === swipe.id);
-    if (!touch) return;
-    const dx = touch.clientX - swipe.x;
-    const dy = touch.clientY - swipe.y;
-    if (!swipe.axis) {
-      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-      // Prefer horizontal when it clearly leads so Scans → Charts is not stolen by the table.
-      swipe.axis = Math.abs(dx) > Math.abs(dy) * 0.85 ? "x" : "y";
-      if (swipe.axis === "x") track.classList.add("dragging");
-    }
-    if (swipe.axis === "x") {
-      const width = viewport.clientWidth || 1;
-      const next = swipe.startTab - dx / width;
-      const clamped = Math.max(0, Math.min(2, next));
-      document.documentElement.style.setProperty("--mobile-tab", String(clamped));
-      swipe.dragged = true;
-      event.preventDefault();
-    }
-  }, { passive: false });
-
-  function endSwipe(event) {
-    if (!swipe) return;
-    const touch = [...event.changedTouches].find((item) => item.identifier === swipe.id);
-    const start = swipe;
-    swipe = null;
-    track.classList.remove("dragging");
-    if (!touch || !isPhone()) {
-      setMobileTab(state.mobileTab, { persist: false });
-      return;
-    }
-    const dx = touch.clientX - start.x;
-    const dy = touch.clientY - start.y;
-    if (start.axis === "x" || (start.dragged && Math.abs(dx) >= Math.abs(dy))) {
-      const width = viewport.clientWidth || 1;
-      let tab = start.startTab;
-      if (dx <= -40) tab += 1;
-      else if (dx >= 40) tab -= 1;
-      else tab = Math.round(start.startTab - dx / width);
-      setMobileTab(tab);
-      return;
-    }
-    setMobileTab(start.startTab, { persist: false });
-  }
-
-  viewport.addEventListener("touchend", endSwipe);
-  viewport.addEventListener("touchcancel", endSwipe);
-
+(function setupMobileTabs() {
   MOBILE_MQ.addEventListener("change", () => {
     if (!isPhone()) {
-      track.classList.remove("dragging");
       document.documentElement.style.removeProperty("--mobile-tab");
       if (!document.body.classList.contains("chart-full")) setChartInteractive(true);
     } else {
