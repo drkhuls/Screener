@@ -290,28 +290,70 @@
   .chart-head {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 6px;
     flex-wrap: wrap;
-    padding: 8px 12px;
+    padding: 2px 6px;
+    min-height: 28px;
     border-bottom: 1px solid var(--line);
     background: #202020;
   }
-  .chart-head b { font-size: 14px; font-weight: 700; }
-  .legend { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--muted); }
-  .ma { display: inline-flex; align-items: center; gap: 4px; }
-  .ma-vis { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; min-height: 26px; }
+  .chart-head > b#chart-symbol { font-size: 13px; font-weight: 700; }
+  .ma-toggle {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0;
+    border-radius: 4px;
+    font-size: 11px;
+    line-height: 1;
+    color: var(--muted);
+    background: transparent;
+    border-color: transparent;
+  }
+  .ma-toggle:hover { color: var(--text); background: #333; border-color: var(--control); }
+  .chart-head:not([data-ma-open="true"]) .legend { display: none; }
+  .chart-head[data-ma-open="true"] .ma-toggle { color: var(--text); }
+  .chart-head[data-ma-open="true"] .legend {
+    flex: 1 1 100%;
+    order: 5;
+  }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px; font-size: 12px; color: var(--muted); }
+  .ma { display: inline-flex; align-items: center; gap: 3px; }
+  .ma-vis { display: inline-flex; align-items: center; gap: 4px; padding: 1px 5px; min-height: 22px; }
   .ma-vis i { width: 12px; height: 2px; background: currentColor; display: inline-block; }
   .ma.off .ma-vis { opacity: .35; text-decoration: line-through; }
   .ma input {
-    width: 46px;
-    min-height: 28px;
+    width: 42px;
+    min-height: 22px;
     background: var(--panel-2);
-    padding: 2px 4px;
-    font-size: 12px;
+    padding: 1px 3px;
+    font-size: 11px;
   }
-  .ma-type { padding: 2px 6px; min-width: 42px; min-height: 28px; }
+  .ma-type { padding: 1px 5px; min-width: 38px; min-height: 22px; font-size: 11px; }
   #ohlc { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-  .chart-actions { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+  .chart-actions { margin-left: auto; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .chart-actions button {
+    min-height: 24px;
+    padding: 2px 8px;
+    font-size: 11px;
+    line-height: 1.2;
+  }
+  body.chart-full .chart-head {
+    padding: 1px 4px;
+    min-height: 26px;
+    gap: 4px;
+  }
+  body.chart-full .chart-head > b#chart-symbol { display: none; }
+  body.chart-full #ohlc { display: none; }
+  body.chart-full .chart-actions button {
+    min-height: 22px;
+    padding: 1px 7px;
+    font-size: 10px;
+  }
   .pager {
     display: flex;
     flex-wrap: wrap;
@@ -842,10 +884,49 @@
     #chart { height: auto; min-height: 0; flex: 1 1 auto; touch-action: pan-x pan-y; }
     body.chart-full #chart { touch-action: none; }
     #chart-full-btn { display: inline-block; }
-    .chart-head { flex-wrap: wrap; }
-    .chart-btn {
+    .chart-head {
+      flex-wrap: nowrap;
+      gap: 4px;
+      padding: 2px 4px;
       min-height: 28px;
-      padding: 4px 10px;
+    }
+    .chart-head[data-ma-open="true"] { flex-wrap: wrap; }
+    .chart-head > b#chart-symbol {
+      font-size: 12px;
+      max-width: 4.8em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    #tab-charts #ohlc { display: none; }
+    .chart-actions { flex-wrap: nowrap; gap: 3px; }
+    .chart-actions button,
+    #chart-exit {
+      min-height: 26px;
+      padding: 1px 7px;
+      font-size: 11px;
+    }
+    .ma-toggle {
+      width: 26px;
+      min-width: 26px;
+      min-height: 26px;
+      font-size: 12px;
+      border-color: var(--control);
+      background: #252525;
+    }
+    .chart-btn {
+      min-height: 32px;
+      padding: 3px 9px;
+      font-size: 11px;
+    }
+    .watchlist {
+      gap: 6px;
+      padding: 6px 8px;
+    }
+    .watchlist label.file-btn,
+    .watchlist button {
+      min-height: 32px;
+      padding: 3px 9px;
       font-size: 12px;
     }
     button.scan {
@@ -857,7 +938,7 @@
     button, label.file-btn, .add-ticker input,
     #order-symbol, #order-price, #order-shares,
     #quick-order button, #quick-order input,
-    .pager button, .cancel-order, #chart-exit,
+    .pager button, .cancel-order,
     .menu > button {
       min-height: 42px;
       font-size: 16px;
@@ -868,11 +949,29 @@
       font-size: 15px;
       touch-action: manipulation;
     }
-    .chart-btn, .ma-vis, .ma-type, .ma input {
-      min-height: 36px;
+    .chart-btn,
+    .watchlist label.file-btn, .watchlist button {
+      min-height: 32px;
+      font-size: 12px;
+    }
+    .ma-vis, .ma-type, .ma input {
+      min-height: 28px;
       font-size: 13px;
     }
-    .ma input { font-size: 16px; }
+    .ma input { font-size: 16px; width: 46px; }
+    .chart-actions button, #chart-exit, .ma-toggle {
+      min-height: 26px;
+      font-size: 11px;
+      padding: 1px 7px;
+    }
+    .ma-toggle { width: 26px; min-width: 26px; padding: 0; }
+    body.chart-full .chart-head { min-height: 26px; padding: 1px 4px; }
+    body.chart-full .chart-actions button,
+    body.chart-full #chart-exit,
+    body.chart-full .ma-toggle {
+      min-height: 24px;
+      font-size: 10px;
+    }
     #mobile-tabs button,
     .chart-btn,
     label.file-btn,
@@ -937,8 +1036,9 @@
       </div>
       <div class="tab-pane" id="tab-charts" data-tab="1">
         <section class="box chart-box">
-          <div class="chart-head">
+          <div class="chart-head" id="chart-head" data-ma-open="false">
             <b id="chart-symbol">—</b>
+            <button type="button" id="ma-toggle" class="ma-toggle" aria-expanded="false" aria-controls="legend" title="Moving averages">▸</button>
             <div class="legend" id="legend"></div>
             <span id="ohlc"></span>
             <div class="chart-actions">
@@ -1708,6 +1808,21 @@ function renderLegend() {
       <button type="button" class="ma-type" title="Switch EMA or SMA">${spec.type}</button>
     </span>`).join("");
 }
+
+function setMaExpanded(open) {
+  const head = $("chart-head");
+  const toggle = $("ma-toggle");
+  head.dataset.maOpen = open ? "true" : "false";
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.textContent = open ? "▾" : "▸";
+  toggle.title = open ? "Hide moving averages" : "Moving averages";
+  try { localStorage.setItem("screener.maOpen", open ? "1" : "0"); } catch (err) { /* ignore */ }
+  window.dispatchEvent(new Event("resize"));
+}
+try { setMaExpanded(localStorage.getItem("screener.maOpen") === "1"); } catch (err) { setMaExpanded(false); }
+$("ma-toggle").addEventListener("click", () => {
+  setMaExpanded($("chart-head").dataset.maOpen !== "true");
+});
 
 function applyTheme() {
   const t = THEMES[state.theme];
