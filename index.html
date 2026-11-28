@@ -28,7 +28,7 @@
     --buy: #2f9e44;
     --sell: #c92a2a;
     --hover-green: #2a3027;
-    --topbar-h: 56px;
+    --topbar-h: 28px;
   }
   * { box-sizing: border-box; }
   html { scrollbar-gutter: stable; }
@@ -71,51 +71,23 @@
   }
   input:focus { outline: none; border-color: #85d65d; }
 
-  /* Sticky blurred top bar */
+  /* Slim muted token line */
   header {
     position: sticky;
     top: 0;
     z-index: 50;
     display: flex;
     align-items: center;
-    gap: 10px;
     min-height: var(--topbar-h);
-    padding: 8px max(14px, calc((100vw - 1580px) / 2 + 14px));
+    padding: 2px max(14px, calc((100vw - 1580px) / 2 + 14px));
     border-bottom: 1px solid var(--line);
     background: rgba(20, 20, 20, .94);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
   }
-  header h1 {
-    margin: 0;
-    font-size: 17px;
-    font-weight: 650;
-    letter-spacing: -.2px;
-  }
-  .badge {
-    padding: 2px 8px;
-    border-radius: 4px;
+  #token-line {
+    color: var(--muted);
     font-size: 10px;
-    letter-spacing: .4px;
-    text-transform: uppercase;
-    background: #2a2a2a;
-    color: var(--muted);
-    border: 1px solid var(--line);
-  }
-  .badge.demo { background: #3a3010; color: var(--gold); border-color: #5a4a18; }
-  .badge.open { background: #1e2f1a; color: var(--green); border-color: #35502c; }
-  .badge.ext { background: #1a2a30; color: var(--cyan); border-color: #2f4a52; }
-  .badge.token-ok { background: #1e2b1e; color: #8fcf8f; border-color: #35502c; }
-  .badge.token-warning { background: #3a3010; color: var(--gold); border-color: #5a4a18; }
-  .badge.token-urgent, .badge.token-expired, .badge.token-missing {
-    background: #4a1518; color: #ffd0d0; border-color: #6b2428;
-  }
-  #status {
-    margin-left: auto;
-    color: var(--muted);
-    font-size: 11px;
-    text-align: right;
-    max-width: min(520px, 46vw);
+    line-height: 1.3;
+    opacity: .75;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -125,17 +97,7 @@
     font-size: 12px;
     padding: 4px max(14px, calc((100vw - 1580px) / 2 + 14px));
   }
-  #token-banner {
-    display: none;
-    padding: 8px max(14px, calc((100vw - 1580px) / 2 + 14px));
-    font-size: 12px;
-    border-bottom: 1px solid var(--line);
-  }
-  #token-banner.warning { display: block; background: #3d3000; color: var(--gold); }
-  #token-banner.urgent, #token-banner.expired, #token-banner.missing {
-    display: block; background: #5c1010; color: #fff; font-weight: 600;
-  }
-  #token-banner code { background: rgba(0,0,0,.35); padding: 1px 5px; border-radius: 3px; }
+  #errors:empty { display: none; }
 
   /* Desktop: one document scroll, sticky chart */
   main {
@@ -158,7 +120,6 @@
   /* Section headings / dropdown look */
   .scans-head,
   .order-toggle,
-  #quick-order h2,
   #managed-trades h2,
   #open-orders h2 {
     display: flex;
@@ -427,31 +388,70 @@
   }
   .pager {
     display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
+    flex-wrap: nowrap;
+    gap: 3px;
     align-items: center;
     justify-content: flex-end;
-    padding: 4px 10px;
+    padding: 3px 8px;
     border-top: 1px solid var(--line);
     min-height: 0;
+    overflow: hidden;
   }
   .pager[hidden] { display: none; }
+  .pager-label {
+    flex: 0 0 auto;
+    color: var(--muted);
+    font-size: 10px;
+    margin-right: 2px;
+    white-space: nowrap;
+  }
+  .pager-gap {
+    flex: 0 0 auto;
+    color: var(--muted);
+    font-size: 11px;
+    padding: 0 1px;
+    line-height: 1;
+    user-select: none;
+  }
   .pager button {
+    flex: 0 0 auto;
     min-height: 26px;
     height: 26px;
     min-width: 26px;
-    padding: 0 8px;
+    padding: 0 7px;
     font-size: 11px;
     font-weight: 650;
     line-height: 1;
     border-radius: 5px;
   }
+  .pager button[data-page="prev"],
+  .pager button[data-page="next"] {
+    min-width: 24px;
+    padding: 0 5px;
+    font-size: 13px;
+    font-weight: 500;
+  }
 
   /* Order entry */
   #order-entry, #quick-order, #managed-trades, #open-orders { flex: 0 0 auto; }
-  .order-row { display: flex; gap: 8px; align-items: center; padding: 8px 10px; }
+  .order-row { display: flex; gap: 6px; align-items: center; padding: 6px 8px; }
   .order-row + .order-row { padding-top: 0; }
-  #order-side, #quick-side { min-width: 72px; font-weight: 700; border-color: transparent; }
+  #order-entry button,
+  #quick-order button,
+  #order-entry input,
+  #quick-order input {
+    min-height: 28px;
+    font-size: 12px;
+  }
+  #order-entry .menu > button,
+  #quick-order .menu > button {
+    min-width: 72px;
+    height: 28px;
+    min-height: 28px;
+    font-size: 12px;
+    padding: 2px 8px;
+  }
+  #order-side, #quick-side { min-width: 56px; font-weight: 700; border-color: transparent; }
   #order-side.buy, #quick-side.buy, #quick-send.buy,
   #order-send.buy {
     background: var(--buy);
@@ -472,7 +472,27 @@
   }
   #quick-send { flex: 0 0 auto; }
   #quick-limit-row[hidden] { display: none; }
-  .quick-label { min-width: 96px; color: var(--muted); font-size: 11px; letter-spacing: .3px; text-transform: uppercase; }
+  .quick-label { min-width: 72px; color: var(--muted); font-size: 10px; letter-spacing: .3px; text-transform: uppercase; }
+  .order-help {
+    margin: 0;
+    padding: 0 8px 8px;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .order-help summary {
+    cursor: pointer;
+    list-style: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--muted);
+    font-size: 11px;
+    user-select: none;
+  }
+  .order-help summary::-webkit-details-marker { display: none; }
+  .order-help summary::before { content: "▸"; font-size: 10px; }
+  .order-help[open] summary::before { content: "▾"; }
+  .order-help .order-hint { padding: 6px 0 0; }
   .menu { position: relative; }
   .menu > button {
     min-width: 88px;
@@ -549,20 +569,21 @@
     border: 1px solid var(--control);
     border-radius: 5px;
   }
-  .shares button { border: 0; background: transparent; min-width: 32px; padding: 6px; min-height: 34px; }
+  .shares button { border: 0; background: transparent; min-width: 28px; padding: 2px 6px; min-height: 28px; font-size: 12px; }
   .shares button:hover { background: #333; border-color: transparent; }
   #order-shares {
-    width: 64px;
+    width: 52px;
     background: transparent;
     border: 0;
     color: var(--text);
     text-align: center;
-    padding: 6px 0;
-    min-height: 34px;
+    padding: 2px 0;
+    min-height: 28px;
+    font-size: 12px;
   }
   #order-shares:focus { outline: none; }
   #order-price-row[hidden] { display: none; }
-  #order-price-label { min-width: 48px; color: var(--muted); }
+  #order-price-label { min-width: 40px; color: var(--muted); font-size: 11px; }
   #order-form { padding-top: 0; }
   .order-hint { margin: 0; padding: 0 10px 10px; color: var(--muted); font-size: 11px; }
   .order-page {
@@ -587,8 +608,6 @@
   .order-note { margin: 0 0 14px; color: var(--gold); font-size: 12px; min-height: 0; }
   .order-note:empty { display: none; }
   .order-actions { display: flex; justify-content: flex-end; gap: 8px; }
-  .ticker-peek { margin: 0; padding: 10px 12px; border-top: 1px solid var(--line); font-size: 14px; }
-  .ticker-peek b { margin-right: 8px; }
   .open-orders { width: 100%; border-collapse: collapse; }
   .open-orders th, .open-orders td {
     padding: 10px 12px;
@@ -675,7 +694,7 @@
   #chart-exit[hidden] { display: none; }
 
   body.chart-full { overflow: hidden; height: 100vh; }
-  body.chart-full header, body.chart-full #token-banner, body.chart-full #errors, body.chart-full .left,
+  body.chart-full header, body.chart-full #errors, body.chart-full .left,
   body.chart-full #mobile-tabs, body.chart-full #tab-scans, body.chart-full #tab-orders { display: none; }
   body.chart-full main { display: flex; flex-direction: column; padding: 0; height: 100vh; max-width: none; }
   body.chart-full #tabs-viewport, body.chart-full #tabs-track, body.chart-full #tab-charts {
@@ -751,16 +770,16 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 0 10px 10px;
+    padding: 0 8px 8px;
     color: var(--text);
+    font-size: 12px;
     cursor: pointer;
   }
-  .quick-check input { width: 16px; height: 16px; accent-color: var(--green); }
+  .quick-check input { width: 14px; height: 14px; accent-color: var(--green); }
 
   /* Mid width: stack, still page-scroll */
   @media (max-width: 980px) {
-    header { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
-    #status { max-width: none; width: 100%; margin-left: 0; text-align: left; white-space: normal; }
+    header { padding: 2px 12px; }
     main { padding: 12px; }
     #tabs-track {
       grid-template-columns: 1fr;
@@ -787,7 +806,7 @@
 
   /* Phone: swipe tabs + compact chrome */
   @media (max-width: 700px) {
-    :root { --topbar-h: 54px; }
+    :root { --topbar-h: 24px; }
     body {
       height: 100dvh;
       overflow: hidden;
@@ -798,19 +817,11 @@
     header {
       flex-shrink: 0;
       position: relative;
-      padding: 8px 12px;
+      padding: 2px 12px;
       min-height: var(--topbar-h);
-      flex-wrap: wrap;
     }
-    header h1 { font-size: 16px; }
-    #status {
-      width: 100%;
-      margin-left: 0;
-      max-width: none;
-      white-space: normal;
-      font-size: 11px;
-    }
-    #token-banner, #errors { flex-shrink: 0; padding-left: 12px; padding-right: 12px; }
+    #token-line { font-size: 10px; }
+    #errors { flex-shrink: 0; padding-left: 12px; padding-right: 12px; }
     main {
       display: flex;
       flex-direction: column;
@@ -1021,19 +1032,61 @@
       min-height: 42px;
       font-size: 16px;
     }
-    .pager {
-      justify-content: center;
-      padding: 4px 8px;
-      gap: 4px;
+    /* Orders: slim controls (override phone 42px touch targets) */
+    #tab-orders button,
+    #tab-orders input,
+    #order-entry button,
+    #order-entry input,
+    #quick-order button,
+    #quick-order input,
+    #tab-orders .menu > button,
+    #order-entry .menu > button,
+    #quick-order .menu > button,
+    #tab-orders .cancel-order {
+      min-height: 28px;
+      height: 28px;
+      font-size: 12px;
+      padding: 2px 8px;
     }
-    .pager button {
-      min-height: 30px;
-      height: 30px;
-      min-width: 30px;
-      padding: 0 9px;
+    #tab-orders .order-toggle {
+      min-height: 40px;
+      height: auto;
+      font-size: 14px;
+      padding: 6px 12px;
+    }
+    #tab-orders .shares button {
+      min-height: 28px;
+      height: 28px;
+      min-width: 28px;
+      padding: 2px 6px;
+    }
+    #tab-orders #order-shares {
+      min-height: 28px;
+      height: 28px;
       font-size: 12px;
     }
+    #tab-orders .order-row { padding: 5px 8px; gap: 5px; }
+    #tab-orders .quick-label { font-size: 10px; min-width: 64px; }
+    #tab-orders .quick-check { font-size: 12px; }
+    .pager {
+      justify-content: center;
+      padding: 3px 6px;
+      gap: 3px;
+    }
+    .pager button {
+      min-height: 26px;
+      height: 26px;
+      min-width: 26px;
+      padding: 0 6px;
+      font-size: 11px;
+    }
+    .pager button[data-page="prev"],
+    .pager button[data-page="next"] {
+      min-width: 22px;
+      padding: 0 4px;
+    }
     .menu > button { height: 42px; }
+    #tab-orders .menu > button { height: 28px; min-height: 28px; }
     #tab-scans #scans {
       overflow: visible;
       max-height: none;
@@ -1080,7 +1133,7 @@
     button {
       transition: none;
     }
-    .scans-head, .order-toggle, #quick-order h2, #managed-trades h2, #open-orders h2 {
+    .scans-head, .order-toggle, #managed-trades h2, #open-orders h2 {
       min-height: 40px;
       font-size: 14px;
     }
@@ -1090,13 +1143,8 @@
 </head>
 <body>
 <header>
-  <h1>Screener</h1>
-  <span id="mode" class="badge"></span>
-  <span id="market" class="badge"></span>
-  <span id="token" class="badge" style="display:none"></span>
-  <span id="status">Loading…</span>
+  <span id="token-line"></span>
 </header>
-<div id="token-banner"></div>
 <div id="errors"></div>
 <main>
   <nav id="mobile-tabs" aria-label="Mobile views">
@@ -1141,7 +1189,6 @@
             </table>
           </div>
           <div id="pager" class="pager" hidden></div>
-          <p id="ticker-peek" class="ticker-peek">Tap a ticker to load its chart. Long-press for price.</p>
         </section>
       </div>
       <div class="tab-pane" id="tab-charts" data-tab="1">
@@ -1195,40 +1242,45 @@
               <input id="order-symbol" type="text" maxlength="12" placeholder="Ticker" autocomplete="off" spellcheck="false" aria-label="Ticker">
               <button type="submit" id="order-review">Review</button>
             </form>
-            <p class="order-hint">Ticker only. Two Schwab apps: quotes use <code>python backend.py login</code>. Send uses the trading app. From /root/Screener run <code>python backend.py login-trade --manual</code>. The screener service reads the new trade token on its own. Use <code>sudo systemctl restart screener</code> only after .env changes.</p>
+            <details class="order-help">
+              <summary>Note</summary>
+              <p class="order-hint">Ticker only. Two Schwab apps: quotes use <code>python backend.py login</code>. Send uses the trading app. From /root/Screener run <code>python backend.py login-trade --manual</code>. The screener service reads the new trade token on its own. Use <code>sudo systemctl restart screener</code> only after .env changes.</p>
+            </details>
           </div>
         </section>
         <section class="box" id="quick-order">
-          <h2>Quick order</h2>
-          <div class="order-row" id="quick-ticket">
-            <button type="button" id="quick-side" class="buy" aria-pressed="false">Buy</button>
-            <input id="quick-symbol" type="text" maxlength="12" placeholder="Ticker" autocomplete="off" spellcheck="false" aria-label="Quick ticker">
-            <button type="button" id="quick-send" class="buy">Send</button>
-          </div>
-          <div class="order-row">
-            <button type="button" id="quick-type-market" aria-pressed="true">Market</button>
-            <button type="button" id="quick-type-limit" aria-pressed="false">Limit</button>
-            <button type="button" id="quick-tif-day" aria-pressed="true">Day</button>
-            <button type="button" id="quick-tif-gtc" aria-pressed="false">GTC</button>
-          </div>
-          <div class="order-row" id="quick-risk">
-            <button type="button" data-risk="1" aria-pressed="false">1%</button>
-            <button type="button" data-risk="0.5" aria-pressed="false">0.5%</button>
-            <button type="button" data-risk="0.33" aria-pressed="false">0.33%</button>
-            <button type="button" data-risk="0.25" aria-pressed="true">0.25%</button>
-            <input id="quick-dollars" inputmode="decimal" placeholder="Risk $" autocomplete="off" aria-label="Dollar risk">
-          </div>
-          <div class="order-row">
-            <span class="quick-label">Custom stop</span>
-            <input id="quick-stop" inputmode="decimal" placeholder="Custom stop" autocomplete="off" aria-label="Custom stop">
-          </div>
-          <label class="quick-check" for="quick-auto-be">
-            <input type="checkbox" id="quick-auto-be">
-            <span>Quick order with Auto B/E &amp; Profit</span>
-          </label>
-          <div class="order-row" id="quick-limit-row" hidden>
-            <span class="quick-label">Limit</span>
-            <input id="quick-limit" inputmode="decimal" placeholder="Limit" autocomplete="off" aria-label="Limit price">
+          <button type="button" class="order-toggle" id="quick-toggle" aria-expanded="true" aria-controls="quick-body">Quick order ▾</button>
+          <div id="quick-body">
+            <div class="order-row" id="quick-ticket">
+              <button type="button" id="quick-side" class="buy" aria-pressed="false">Buy</button>
+              <input id="quick-symbol" type="text" maxlength="12" placeholder="Ticker" autocomplete="off" spellcheck="false" aria-label="Quick ticker">
+              <button type="button" id="quick-send" class="buy">Send</button>
+            </div>
+            <div class="order-row">
+              <button type="button" id="quick-type-market" aria-pressed="true">Market</button>
+              <button type="button" id="quick-type-limit" aria-pressed="false">Limit</button>
+              <button type="button" id="quick-tif-day" aria-pressed="true">Day</button>
+              <button type="button" id="quick-tif-gtc" aria-pressed="false">GTC</button>
+            </div>
+            <div class="order-row" id="quick-risk">
+              <button type="button" data-risk="1" aria-pressed="false">1%</button>
+              <button type="button" data-risk="0.5" aria-pressed="false">0.5%</button>
+              <button type="button" data-risk="0.33" aria-pressed="false">0.33%</button>
+              <button type="button" data-risk="0.25" aria-pressed="true">0.25%</button>
+              <input id="quick-dollars" inputmode="decimal" placeholder="Risk $" autocomplete="off" aria-label="Dollar risk">
+            </div>
+            <div class="order-row">
+              <span class="quick-label">Custom stop</span>
+              <input id="quick-stop" inputmode="decimal" placeholder="Custom stop" autocomplete="off" aria-label="Custom stop">
+            </div>
+            <label class="quick-check" for="quick-auto-be">
+              <input type="checkbox" id="quick-auto-be">
+              <span>Quick order with Auto B/E &amp; Profit</span>
+            </label>
+            <div class="order-row" id="quick-limit-row" hidden>
+              <span class="quick-label">Limit</span>
+              <input id="quick-limit" inputmode="decimal" placeholder="Limit" autocomplete="off" aria-label="Limit price">
+            </div>
           </div>
         </section>
         <section class="box" id="managed-trades">
@@ -1325,7 +1377,6 @@ const COLUMNS = [
   { key: "volume", label: "Volume" },
   { key: "rvol", label: "20D RVOL" },
 ];
-const SESSION_LABELS = { regular: "Market open", pre: "Pre-market", post: "After hours", closed: "Market closed" };
 const THEMES = {
   light: { background: "#ffffff", text: "#333333", grid: "#eeeeee", border: "#d6d6d6" },
   dark: { background: "#141414", text: "#f5f2e8", grid: "#242424", border: "#383838" },
@@ -1492,6 +1543,22 @@ function pageOf(stocks) {
   return { rows: listed.slice(start, start + PAGE_SIZE), total: listed.length, pages };
 }
 
+function pageWindow(current, total) {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const keep = new Set([1, total, current]);
+  if (current > 1) keep.add(current - 1);
+  if (current < total) keep.add(current + 1);
+  if (current <= 3) {
+    keep.add(2); keep.add(3); keep.add(4);
+  }
+  if (current >= total - 2) {
+    keep.add(total - 1); keep.add(total - 2); keep.add(total - 3);
+  }
+  return [...keep].filter((n) => n >= 1 && n <= total).sort((a, b) => a - b);
+}
+
 function renderPager(pages) {
   const pager = $("pager");
   if (pages <= 1) {
@@ -1500,15 +1567,18 @@ function renderPager(pages) {
     return;
   }
   pager.hidden = false;
-  const numbers = [];
-  for (let page = 1; page <= pages; page++) {
+  const nums = pageWindow(state.page, pages);
+  const parts = ['<span class="pager-label">Pages</span>'];
+  parts.push(`<button type="button" data-page="prev" aria-label="Previous page"${state.page === 1 ? " disabled" : ""}>‹</button>`);
+  let prev = 0;
+  for (const page of nums) {
+    if (prev && page - prev > 1) parts.push('<span class="pager-gap" aria-hidden="true">…</span>');
     const current = page === state.page;
-    numbers.push(`<button type="button" class="page${current ? " selected" : ""}" data-page="${page}" aria-current="${current ? "page" : "false"}">${page}</button>`);
+    parts.push(`<button type="button" class="page${current ? " selected" : ""}" data-page="${page}" aria-current="${current ? "page" : "false"}">${page}</button>`);
+    prev = page;
   }
-  pager.innerHTML = `
-    <button type="button" data-page="prev"${state.page === 1 ? " disabled" : ""}>Prev</button>
-    ${numbers.join("")}
-    <button type="button" data-page="next"${state.page === pages ? " disabled" : ""}>Next</button>`;
+  parts.push(`<button type="button" data-page="next" aria-label="Next page"${state.page === pages ? " disabled" : ""}>›</button>`);
+  pager.innerHTML = parts.join("");
 }
 
 function renderTable() {
@@ -1533,48 +1603,28 @@ function renderTable() {
   renderPager(page.pages);
 }
 
-function fmtLeft(seconds) {
-  const d = Math.floor(seconds / 86400), h = Math.floor((seconds % 86400) / 3600), m = Math.floor((seconds % 3600) / 60);
-  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+function fmtTokenWhen(iso) {
+  if (!iso) return "";
+  return new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 function renderToken(token) {
-  const badge = $("token"), banner = $("token-banner");
-  if (!token) { badge.style.display = "none"; banner.className = ""; return; }
-  const left = token.seconds_left;
-  const expires = token.expires_at ? new Date(token.expires_at).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
-  const relogin = "Run <code>python backend.py login</code> to renew.";
-  badge.style.display = "";
-  badge.className = "badge token-" + token.level;
-  badge.title = token.expires_at ? "Schwab refresh token expires " + expires : "";
-  badge.textContent = {
-    ok: `Token ${fmtLeft(left)}`,
-    warning: `Token expires in ${fmtLeft(left)}`,
-    urgent: `Token expires in ${fmtLeft(left)}`,
-    expired: "Token expired",
-    missing: "No token",
-  }[token.level];
-  banner.className = token.level === "ok" ? "" : token.level;
-  banner.innerHTML = {
-    ok: "",
-    warning: `Schwab login expires in ${fmtLeft(left)} (${expires}). ${relogin}`,
-    urgent: `⚠ Schwab login expires in ${fmtLeft(left)} (${expires}) — quotes will stop. ${relogin}`,
-    expired: `⚠ Schwab login expired ${expires}. Quotes have stopped. ${relogin}`,
-    missing: `⚠ No Schwab token found. ${relogin}`,
-  }[token.level];
+  const line = $("token-line");
+  if (!token || token.level === "missing") {
+    line.textContent = "No token";
+    return;
+  }
+  const when = fmtTokenWhen(token.expires_at);
+  if (token.level === "expired") {
+    line.textContent = when ? `Token expired ${when}` : "Token expired";
+    return;
+  }
+  line.textContent = when ? `Token expires ${when}` : "Token";
 }
 
 function renderStatus() {
   const { meta } = state.data;
-  $("mode").textContent = meta.mode === "demo" ? "DEMO DATA" : "SCHWAB";
-  $("mode").className = "badge" + (meta.mode === "demo" ? " demo" : "");
-  const session = meta.session || (meta.market_open ? "regular" : "closed");
-  const every = meta.poll_seconds >= 60 ? `every ${Math.round(meta.poll_seconds / 60)} min` : `every ${meta.poll_seconds}s`;
-  $("market").textContent = `${SESSION_LABELS[session]} · ${every}`;
-  $("market").className = "badge" + (session === "regular" ? " open" : session === "closed" ? "" : " ext");
   renderToken(meta.token);
-  const at = meta.quotes_at ? new Date(meta.quotes_at).toLocaleTimeString() : "—";
-  $("status").textContent = `Quotes ${at} · topd: ≥${meta.thresholds.topd_min_pct_from_open}% from open & RVOL ≥${meta.thresholds.topd_min_rvol}`;
   const errors = Object.values(meta.errors || {});
   $("errors").textContent = errors.length ? errors.slice(0, 3).join(" · ") + (errors.length > 3 ? ` (+${errors.length - 3} more)` : "") : "";
 }
@@ -1594,7 +1644,7 @@ async function poll() {
   try {
     await loadScreener();
   } catch (err) {
-    $("status").textContent = "Backend unreachable — retrying";
+    $("errors").textContent = "Backend unreachable — retrying";
   } finally {
     setTimeout(poll, POLL_MS);
   }
@@ -1642,12 +1692,12 @@ async function removeScanPin(symbol) {
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      $("status").textContent = typeof data.detail === "string" ? data.detail : "Could not remove ticker";
+      $("errors").textContent = typeof data.detail === "string" ? data.detail : "Could not remove ticker";
       return;
     }
     await loadScreener();
   } catch (err) {
-    $("status").textContent = "Could not remove ticker";
+    $("errors").textContent = "Could not remove ticker";
   }
 }
 
@@ -1727,19 +1777,6 @@ $("pager").addEventListener("click", (event) => {
   renderTable();
 });
 
-function showPeek(symbol) {
-  const stock = state.data && state.data.stocks.find((row) => row.symbol === symbol);
-  state.selected = symbol;
-  localStorage.setItem("screener.symbol", symbol);
-  renderTable();
-  const peek = $("ticker-peek");
-  if (!stock) {
-    peek.textContent = symbol;
-    return;
-  }
-  peek.innerHTML = `<b>${stock.symbol}</b> ${fmtPrice(stock.price)} <span class="${signClass(stock.pct_from_close)}">${fmtPct(stock.pct_from_close)}</span>`;
-}
-
 function selectTicker(symbol) {
   state.selected = symbol;
   localStorage.setItem("screener.symbol", symbol);
@@ -1802,8 +1839,6 @@ function closeChart() {
   if (isPhone()) setMobileTab(1, { persist: false });
 }
 
-let pressTimer = 0;
-let longPressed = false;
 $("rows").addEventListener("click", (event) => {
   const unpin = event.target.closest("button.unpin");
   if (unpin) {
@@ -1813,31 +1848,9 @@ $("rows").addEventListener("click", (event) => {
   }
   const tr = event.target.closest("tr");
   if (!tr) return;
-  if (longPressed) {
-    longPressed = false;
-    return;
-  }
   // Desktop: load in the side panel (no full screen). Phone: stay on Scans; chart is ready on Charts.
   selectTicker(tr.dataset.symbol);
 });
-$("rows").addEventListener("touchstart", (event) => {
-  const tr = event.target.closest("tr");
-  if (!tr || event.touches.length !== 1) return;
-  longPressed = false;
-  const symbol = tr.dataset.symbol;
-  pressTimer = window.setTimeout(() => {
-    pressTimer = 0;
-    longPressed = true;
-    showPeek(symbol);
-  }, 550);
-}, { passive: true });
-function clearPress() {
-  if (pressTimer) window.clearTimeout(pressTimer);
-  pressTimer = 0;
-}
-$("rows").addEventListener("touchend", clearPress);
-$("rows").addEventListener("touchmove", clearPress);
-$("rows").addEventListener("touchcancel", clearPress);
 
 $("mobile-tabs").addEventListener("click", (event) => {
   const button = event.target.closest("[data-tab]");
@@ -2314,12 +2327,32 @@ function openOrderPage(data) {
   $("order-card").focus();
 }
 
-$("order-toggle").addEventListener("click", () => {
-  const body = $("order-body");
-  body.hidden = !body.hidden;
-  const open = !body.hidden;
+function setOrderOpen(open) {
+  $("order-body").hidden = !open;
   $("order-toggle").setAttribute("aria-expanded", String(open));
   $("order-toggle").textContent = "Order Entry " + (open ? "▾" : "▸");
+  try { localStorage.setItem("screener.orderOpen", open ? "1" : "0"); } catch (err) { /* ignore */ }
+}
+function setQuickOpen(open) {
+  $("quick-body").hidden = !open;
+  $("quick-toggle").setAttribute("aria-expanded", String(open));
+  $("quick-toggle").textContent = "Quick order " + (open ? "▾" : "▸");
+  try { localStorage.setItem("screener.quickOpen", open ? "1" : "0"); } catch (err) { /* ignore */ }
+}
+try {
+  const saved = localStorage.getItem("screener.orderOpen");
+  setOrderOpen(saved === null ? true : saved === "1");
+} catch (err) { setOrderOpen(true); }
+try {
+  const saved = localStorage.getItem("screener.quickOpen");
+  setQuickOpen(saved === null ? true : saved === "1");
+} catch (err) { setQuickOpen(true); }
+
+$("order-toggle").addEventListener("click", () => {
+  setOrderOpen($("order-body").hidden);
+});
+$("quick-toggle").addEventListener("click", () => {
+  setQuickOpen($("quick-body").hidden);
 });
 
 $("order-side").addEventListener("click", () => {

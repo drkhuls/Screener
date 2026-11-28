@@ -128,7 +128,8 @@ def test_review_does_not_place_and_send_is_the_only_schwab_call(monkeypatch):
     with TestClient(backend.app) as client:
         html = client.get("/").text
         assert html.index('id="order-entry"') < html.index('id="quick-order"') < html.index('id="managed-trades"') < html.index('id="open-orders"')
-        assert ">Quick order<" in html and 'id="quick-send"' in html
+        assert 'id="quick-order"' in html and "Quick order" in html and 'id="quick-send"' in html
+        assert 'id="quick-toggle"' in html and "screener.quickOpen" in html
         assert 'id="quick-auto-be"' in html and "Auto B/E" in html
         assert "Stop guard" in html and "No active Quick order guards." in html
         assert 'id="chart-full-btn"' in html and "Full screen" in html
@@ -141,7 +142,9 @@ def test_review_does_not_place_and_send_is_the_only_schwab_call(monkeypatch):
         assert 'id="order-send"' in html and 'id="order-cancel"' in html
         assert 'id="open-orders"' in html and 'id="chart-exit"' in html
         assert "chart-btn" not in html
-        assert "selectTicker" in html and "Tap a ticker to load its chart" in html
+        assert "selectTicker" in html
+        assert 'id="token-line"' in html and 'id="token-banner"' not in html and 'id="ticker-peek"' not in html
+        assert "<h1>Screener</h1>" not in html
         assert "chartSwipeActive" in html and "chart-full" in html
         assert "EXTO" not in html and "GTC EXT" not in html and '["ext"' not in html
         preview = client.post("/api/orders/preview", json={"symbol": "NVDA", "shares": 100})

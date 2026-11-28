@@ -126,8 +126,10 @@ def test_page_has_scan_add_menu_not_upload_controls(demo_client):
     assert 'class="ma-type"' in html and "Show or hide" in html
     assert 'id="order-entry"' in html and 'id="order-side"' in html and 'id="order-send"' in html
     assert "order-mic" not in html
-    assert 'id="quick-order"' in html and ">Quick order<" in html and 'data-risk="0.5"' in html
+    assert 'id="quick-order"' in html and "Quick order" in html and 'data-risk="0.5"' in html
+    assert 'id="quick-toggle"' in html and "screener.quickOpen" in html
     assert 'id="pager"' in html and "PAGE_SIZE = 20" in html
+    assert "pageWindow" in html and "pager-label" in html
     assert "Paced RVOL" not in html and "rvol_pace" not in html
 
 
